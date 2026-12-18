@@ -151,6 +151,7 @@ export function setLightsOn(level) {
     // halo sprites vanish in daylight entirely (they'd read as fuzzy blobs).
     const k = m.userData.spriteNight ? Math.max(0, v - 0.15) / 0.85 : 0.12 + 0.88 * v;
     m.color.copy(m.userData.nightBase).multiplyScalar(k);
+    if (m.userData.spriteNight) m.visible = k > 0.01;
   }
 }
 
@@ -240,15 +241,17 @@ export function decalMat(kind, color, opacity = 1) {
   });
 }
 const decals = new Set();
+/** Track a custom decal material (e.g. a vertex-coloured clone) for global opacity updates. */
+export function registerDecal(m) { decals.add(m); }
 
 /** Scale decal opacities by mode: pools follow lights-on, streaks follow wetness. */
 export function updateDecals({ lights = 1, wet = 0 } = {}) {
   for (const m of decals) {
     const k = m.userData.decalKind;
     const base = m.userData.baseOpacity;
-    if (k === "streak") m.opacity = base * wet * lights;
-    else if (k === "pool") m.opacity = base * lights * (1 + wet * 0.35);
-    else if (k === "beam") m.opacity = base * Math.max(0.15, lights);
+    if (k === "streak") { m.opacity = base * wet * lights; m.visible = m.opacity > 0.01; }
+    else if (k === "pool") { m.opacity = base * lights * (1 + wet * 0.35); m.visible = m.opacity > 0.01; }
+    else if (k === "beam") { m.opacity = base * lights; m.visible = lights > 0.12; }
     else m.opacity = base;
   }
 }

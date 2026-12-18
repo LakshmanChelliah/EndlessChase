@@ -8,7 +8,8 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { CARS, glbUrl, NPC_TINTS } from "./cars.js?v=23";
-import { decalMat, glowSprite } from "./gfx/materials.js?v=1";
+import { decalMat, registerDecal } from "./gfx/materials.js?v=1";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 /** Slightly larger than the old NES footprint for readable 3D meshes. */
 const TARGET_LEN = 3.7;
@@ -228,11 +229,52 @@ export function createVehicle(carId, opts = {}) {
     root.userData.tint = hex;
   }
 
+  if (opts.lod === "npc") mergeNpcWheels(root);
   attachBlinkers(root);
   attachBrakeLights(root);
   attachLightFx(root, carId);
   collectRig(root);
   return root;
+}
+
+/**
+ * Traffic LOD: bake the four wheels into one static mesh per material (−6 draw calls/car).
+ * From the high chase cam NPC wheel spin is invisible under motion blur anyway.
+ */
+function mergeNpcWheels(root) {
+  root.updateMatrixWorld(true);
+  const wheels = [];
+  root.traverse((o) => { if (o.isMesh && o.userData.wheel) wheels.push(o); });
+  if (wheels.length < 2) return;
+  const parent = wheels[0].parent;
+  const inv = new THREE.Matrix4().copy(parent.matrixWorld).invert();
+  const byMat = new Map();
+  for (const w of wheels) {
+    const mats = Array.isArray(w.material) ? w.material : [w.material];
+    const m = new THREE.Matrix4().multiplyMatrices(inv, w.matrixWorld);
+    const g = w.geometry.index ? w.geometry.toNonIndexed() : w.geometry.clone();
+    g.applyMatrix4(m);
+    const groups = g.groups.length ? g.groups : [{ start: 0, count: g.attributes.position.count, materialIndex: 0 }];
+    for (const grp of groups) {
+      const mat = mats[grp.materialIndex ?? 0];
+      const part = new THREE.BufferGeometry();
+      for (const name of ["position", "normal", "uv"]) {
+        const a = g.attributes[name];
+        if (!a) continue;
+        part.setAttribute(name, new THREE.BufferAttribute(a.array.slice(grp.start * a.itemSize, (grp.start + grp.count) * a.itemSize), a.itemSize));
+      }
+      if (!byMat.has(mat)) byMat.set(mat, []);
+      byMat.get(mat).push(part);
+    }
+    w.parent.remove(w);
+  }
+  for (const [mat, parts] of byMat) {
+    const merged = mergeGeometries(parts, false);
+    if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = true;
+    parent.add(mesh);
+  }
 }
 
 /** Cache wheel + body references for animateVehicle(). */
@@ -254,6 +296,16 @@ function collectRig(root) {
 }
 
 const _geoCache = new Map();
+let _streakMat = null;
+function streakVertexMat() {
+  if (_streakMat) return _streakMat;
+  const base = decalMat("streak", 0xffffff, 0.6);
+  _streakMat = base.clone();
+  _streakMat.vertexColors = true;
+  _streakMat.userData = { ...base.userData };
+  registerDecal(_streakMat);
+  return _streakMat;
+}
 function quadOnGround(w, l, x, z, dir) {
   const g = new THREE.PlaneGeometry(w, l);
   g.rotateX(-Math.PI / 2);
@@ -285,24 +337,24 @@ function attachLightFx(root, carId) {
   const dims = _geoCache.get(key);
   const beam = new THREE.Mesh(quadOnGround(3.4, 11, 0, dims.front, 1), decalMat("beam", 0xfff1d6, 0.28));
   beam.renderOrder = 2;
-  const headStreak = new THREE.Group();
+  beam.name = "beam";
+  // All four lamp reflections in one draw (vertex colours: warm white heads, red tails)
+  const parts = [];
+  const head = new THREE.Color(0xfff1d6);
+  const tail = new THREE.Color(0xff2a2a);
   for (const sx of [-1, 1]) {
-    const m = new THREE.Mesh(quadOnGround(0.55, 5.5, sx * dims.half, dims.front, 1), decalMat("streak", 0xfff1d6, 0.55));
-    m.renderOrder = 2;
-    headStreak.add(m);
-    const t = new THREE.Mesh(quadOnGround(0.5, 4.5, sx * dims.half, dims.back, -1), decalMat("streak", 0xff2a2a, 0.6));
-    t.renderOrder = 2;
-    headStreak.add(t);
-    const hg = new THREE.Sprite(glowSprite(0xfff3dc, 2.2));
-    hg.position.set(sx * dims.half, 0.62, dims.front + 0.05);
-    hg.scale.set(0.9, 0.9, 1);
-    fx.add(hg);
-    const tg = new THREE.Sprite(glowSprite(0xff2030, 1.6));
-    tg.position.set(sx * dims.half, 0.68, dims.back - 0.05);
-    tg.scale.set(0.7, 0.7, 1);
-    fx.add(tg);
+    for (const [g, col] of [[quadOnGround(0.55, 5.5, sx * dims.half, dims.front, 1), head], [quadOnGround(0.5, 4.5, sx * dims.half, dims.back, -1), tail]]) {
+      const n = g.attributes.position.count;
+      const c = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) col.toArray(c, i * 3);
+      g.setAttribute("color", new THREE.BufferAttribute(c, 3));
+      parts.push(g.index ? g.toNonIndexed() : g);
+    }
   }
-  fx.add(beam, headStreak);
+  const streaks = new THREE.Mesh(mergeGeometries(parts, false), streakVertexMat());
+  streaks.renderOrder = 2;
+  streaks.name = "streaks";
+  fx.add(beam, streaks);
   fx.traverse((o) => { o.castShadow = false; o.receiveShadow = false; });
   root.add(fx);
   root.userData.lightFx = fx;

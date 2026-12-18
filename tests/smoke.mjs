@@ -29,6 +29,7 @@ page.on("console", (msg) => {
 });
 
 await page.goto(base, { waitUntil: "networkidle", timeout: 60000 });
+await page.waitForFunction(() => !!window.__endlessChase?.getSave, null, { timeout: 30000 });
 await page.waitForSelector("#btn-play", { timeout: 15000 });
 
 const title = await page.title();
@@ -310,6 +311,7 @@ if (speedLvl(after, selected) < 1) throw new Error("upgrade did not persist: " +
 
 // Persist across reload
 await page.reload({ waitUntil: "networkidle" });
+await page.waitForFunction(() => !!window.__endlessChase?.getSave, null, { timeout: 30000 });
 const afterReload = await page.evaluate(() => JSON.parse(localStorage.getItem("EndlessChase.Save.v1")));
 const reloadId = afterReload?.selectedCar || "mobil";
 const reloadLvl = speedLvl(afterReload, reloadId);
@@ -327,6 +329,7 @@ if (hard.length) {
 
 // Beat the saved best via debug end-run and confirm NEW BEST + persistence
 await page.goto(base, { waitUntil: "networkidle" });
+await page.waitForFunction(() => !!window.__endlessChase?.getSave, null, { timeout: 30000 });
 await page.evaluate(() => {
   localStorage.setItem("EndlessChase.Hints.v1", JSON.stringify({ howto: true, coach: true }));
   const key = "EndlessChase.Save.v1";
@@ -336,6 +339,7 @@ await page.evaluate(() => {
   localStorage.setItem(key, JSON.stringify(data));
 });
 await page.reload({ waitUntil: "networkidle" });
+await page.waitForFunction(() => !!window.__endlessChase?.getSave, null, { timeout: 30000 });
 await clickPlay();
 await page.waitForFunction(() => window.__endlessChase?.getState()?.running === true, null, { timeout: 20000 });
 const ended = await page.evaluate(() => window.__endlessChase.debugEndRun("wreck", 350));

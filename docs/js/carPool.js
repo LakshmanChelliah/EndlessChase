@@ -28,6 +28,9 @@ export function resetTrafficRoleFlags(car) {
   u.pursuit = false;
   u.stopped = false;
   u.police = false;
+  u.scraped = false;
+  u.chaser = false;
+  u.ram = null;
   u.hazard = false;
   u.nearMissed = false;
   u.crossKind = null;
@@ -52,7 +55,7 @@ export function rentCivilian(scene, carId = pickCivilianCarId()) {
   const list = civFree[carId] || (civFree[carId] = []);
   let car = list.pop();
   if (!car) {
-    car = createVehicle(carId, { tint: true });
+    car = createVehicle(carId, { tint: true, lod: "npc" });
     scene.add(car);
   }
   car.visible = true;
@@ -73,7 +76,7 @@ export function returnCivilian(car) {
 export function rentPolice(scene) {
   let car = policeFree.pop();
   if (!car) {
-    car = createVehicle("police", { tint: false });
+    car = createVehicle("police", { tint: false, lod: "npc" });
     scene.add(car);
   }
   car.visible = true;

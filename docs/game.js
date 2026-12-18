@@ -201,6 +201,7 @@ let goRetryTimer = 0;
 let shakeAmp = 0;
 let shakeTime = 0;
 let camFovTarget = 72;
+let camRoll = 0;
 /** Vertical FOV that keeps the original horizontal framing at the current aspect. */
 let baseFov = 72;
 const FOV_REF_ASPECT = 160 / 256;
@@ -259,7 +260,8 @@ function applyCameraShake(dt) {
   }
   shakeTime -= dt;
   const falloff = Math.max(0, shakeTime);
-  const a = shakeAmp * Math.min(1, falloff * 4);
+  const st = getSettings();
+  const a = shakeAmp * Math.min(1, falloff * 4) * (st.reduceMotion ? 0 : st.cameraShake);
   // Stepped jitter — not smooth noise
   const sx = ((Math.random() * 2 - 1) * a);
   const sy = ((Math.random() * 2 - 1) * a * 0.55);
@@ -2407,7 +2409,8 @@ function spawnCrossVehicle(seg, { hazard = false, fromLeft = Math.random() < 0.5
 
 function spawnTrafficCar() {
   // Prefer layout of the segment where the car will spawn (~40–70m ahead)
-  const spawnZ = playerZ + 45;
+  // Spawn beyond the fog-softened distance so cars never pop in mid-frame
+  const spawnZ = playerZ + 90;
   const { usable: restrictive, seg: restrictSeg } = restrictiveUsableAhead(spawnZ, 40);
   const aheadSeg = restrictSeg || getSegmentAt(spawnZ) || getSegmentAt(playerZ);
   const layout = aheadSeg ? layoutForSegment(aheadSeg) : currentLayout();
@@ -2450,14 +2453,14 @@ function spawnTrafficCar() {
   // Avoid stacking same-dir cars in a red/yellow stop box
   let zTry;
   if (!wantOncoming) {
-    const ahead = findAheadIntersection(playerZ + 35, 55);
-    zTry = playerZ + 40 + Math.random() * 30;
+    const ahead = findAheadIntersection(playerZ + 70, 60);
+    zTry = playerZ + 78 + Math.random() * 28;
     if (ahead && (ahead.userData.lightState === "red" || ahead.userData.lightState === "yellow")) {
       const stopZ = ahead.position.z - NPC_STOP_OFFSET;
       if (Math.abs(zTry - stopZ) < 8) return;
     }
   } else {
-    zTry = playerZ + 50 + Math.random() * 40;
+    zTry = playerZ + 95 + Math.random() * 35;
   }
 
   // Headway: don't spawn on top of same-lane traffic
@@ -2526,8 +2529,9 @@ function spawnRampMerger() {
   activeTraffic.push(car);
 }
 
-function endRun(reason) {
+function endRun(reason, { quiet = false } = {}) {
   if (!alive) return;
+  crashSeq = null;
   alive = false;
   running = false;
   intro = null;
@@ -2543,11 +2547,11 @@ function endRun(reason) {
   gfx.flash(reason === "bust" ? 0.5 : 0.8, reason === "bust" ? 0x6a8cff : 0xffd0b0);
   particles.sparks(player.position.x, 0.6, player.position.z + 1.5, 18, 0);
   if (reason === "bust") {
-    playSfx("arrested");
+    if (!quiet) playSfx("arrested");
     triggerFlash("bust");
     triggerShake(0.55, 0.45);
   } else {
-    playSfx("crash");
+    playSfx(quiet ? "impactLight" : "crash");
     triggerFlash("wreck");
     triggerShake(0.7, 0.4);
   }
@@ -2601,11 +2605,60 @@ function endRun(reason) {
   updateHeatVignette();
 }
 
-function crash() {
-  endRun("wreck");
+/** Side-swipe: sparks, shove, speed loss and some heat — the run survives. */
+function scrapeCar(t) {
+  t.userData.scraped = true;
+  const side = Math.sign(laneX - t.position.x) || 1;
+  laneVel += side * 6;
+  speed *= 0.82;
+  heat = Math.min(99, heat + 6);
+  combo.timer = 0;
+  combo.count = 0;
+  triggerShake(0.3, 0.25);
+  gfx.flash(0.15, 0xffc080);
+  particles.sparks((laneX + t.position.x) / 2, 0.55, playerZ, 14, side);
+  playSfx("impactLight");
+  ui.flashDamage?.();
+  ui.haptic?.([30]);
+  showHudToast("SCRAPED!", "info");
 }
-function bust() {
-  endRun("bust");
+
+/** Crash camera: a beat of slow-motion orbit before the game-over card. */
+let crashSeq = null;
+function crash() { beginCrashSeq("wreck"); }
+function bust() { beginCrashSeq("bust"); }
+function beginCrashSeq(reason) {
+  if (crashSeq || !alive) return;
+  if (getSettings().reduceMotion) { endRun(reason); return; }
+  crashSeq = { reason, t: 0, dur: reason === "bust" ? 0.8 : 0.95, yaw0: player.rotation.y, spin: (Math.random() < 0.5 ? -1 : 1) * (reason === "bust" ? 0.2 : 1.1) };
+  running = false;
+  playSfx(reason === "bust" ? "arrested" : "impactHeavy");
+  stopDrivingAudio({ stinger: null });
+  duck(0.7, 1.2);
+  gfx.flash(reason === "bust" ? 0.45 : 0.7, reason === "bust" ? 0x6a8cff : 0xffd0b0);
+  triggerShake(reason === "bust" ? 0.35 : 0.6, 0.35);
+  particles.sparks(player.position.x, 0.6, player.position.z + 1.6, 22, 0);
+  for (let i = 0; i < 6; i++) particles.puff(player.position.x + (Math.random() - 0.5), 0.5, player.position.z + 1, { size: 1.6, life: 1.4, alpha: 0.45, color: 0x8a8a90, vy: 1.2 });
+  ui.flashDamage?.();
+  ui.haptic?.(reason === "bust" ? [40, 60, 40] : [90]);
+}
+function updateCrashSeq(dt) {
+  const c = crashSeq;
+  c.t += dt;
+  const k = Math.min(1, c.t / c.dur);
+  const e = 1 - Math.pow(1 - k, 3);
+  // Car skids sideways a touch; camera swings around and drops lower
+  player.rotation.y = c.yaw0 + c.spin * e;
+  player.position.z += (1 - e) * 6 * dt;
+  const ang = -0.9 * e;
+  const r = 13 - 4 * e;
+  camera.position.set(player.position.x + Math.sin(ang) * r, 8.4 - 3.2 * e, player.position.z - Math.cos(ang) * r);
+  setCameraLook(player.position.x, 0.8, player.position.z + 2 * (1 - e));
+  if (k >= 1) {
+    crashSeq = null;
+    running = false;
+    endRun(c.reason, { quiet: true });
+  }
 }
 
 function parkPlayerCurbside() {
@@ -4723,6 +4776,11 @@ function tick(now) {
     const look = gameplayCamLook(laneX, playerZ);
     if (braking) look.y -= 0.35;
     setCameraLook(look.x, look.y, look.z);
+    // Bank the camera into lane changes (subtle; off with reduce-motion)
+    if (!getSettings().reduceMotion) {
+      camRoll = THREE.MathUtils.damp(camRoll, THREE.MathUtils.clamp(laneVel * 0.0065, -0.055, 0.055), 6, dt);
+      camera.rotateZ(camRoll);
+    }
     camFovTarget = baseFov + (boostActive ? 5 : 0) - (braking ? 3.5 : 0) + highwayFovKick();
     worldGround.position.z = playerZ + 80;
   }
@@ -4926,14 +4984,21 @@ function tick(now) {
       t.position.z += (dir === -1 ? -t.userData.speed : t.userData.speed) * dt;
       // Keep on asphalt if road narrowed under the car
       t.position.x = clampTrafficX(t.position.x, getSegmentAt(t.position.z));
-      if (t.position.z < playerZ - 25 || t.position.z > playerZ + 100) {
+      if (t.position.z < playerZ - 25 || t.position.z > playerZ + 160) {
         activeTraffic.splice(i, 1);
         returnTrafficCar(t);
         continue;
       }
       if (!gasVisit && Math.abs(t.position.z - playerZ) < 2.2 && Math.abs(t.position.x - laneX) < 1.35) {
-        crash();
-        break;
+        // Forgiving edge: already steering away with most of the car clear → paint-trading scrape, not death
+        const awayDir = Math.sign(laneX - t.position.x);
+        const dodging = Math.abs(t.position.x - laneX) > 0.95 && Math.sign(laneVel) === awayDir && Math.abs(laneVel) > 2;
+        if (dodging && !t.userData.scraped) {
+          scrapeCar(t);
+        } else if (!t.userData.scraped || Math.abs(t.position.x - laneX) < 0.95) {
+          crash();
+          break;
+        }
       }
       // Near-miss weave boost (adjacent lane skim)
       if (
@@ -5091,6 +5156,8 @@ function tick(now) {
     } else {
       hideStationFloat();
     }
+  } else if (crashSeq) {
+    updateCrashSeq(dt * 0.45 + dt * 0.55 * Math.min(1, crashSeq.t * 1.5));
   } else if (boarding) {
     updateBoarding(dt);
     updateTireDust(dt);
