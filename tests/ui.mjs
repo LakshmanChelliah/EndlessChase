@@ -231,7 +231,7 @@ const hudCheck = await page.evaluate((st) => {
 }, busy);
 ok(hudCheck.sign && /HIGHWAY 400|Highway 400/i.test(hudCheck.signText) && /400 m/.test(hudCheck.signText), "route sign shows", hudCheck);
 ok(hudCheck.combo && hudCheck.lanes === 5 && hudCheck.cur === 1 && hudCheck.threatsOn === 3, "combo, lanes, threats", hudCheck);
-ok(hudCheck.hint && hudCheck.hintKey === "→" && hudCheck.toasts === 2, "keyboard hint glyph + toasts", hudCheck);
+ok(hudCheck.hint && hudCheck.hintKey === "→" && hudCheck.toasts === 1, "keyboard hint glyph + one-at-a-time in-run toast", hudCheck);
 
 // Diffing: an identical update must not touch the DOM (freeze the live game so only this test writes)
 await page.evaluate(() => window.__endlessChase.debugFreeze?.(true));

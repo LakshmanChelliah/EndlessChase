@@ -348,9 +348,12 @@ export function showToast(text, opts = {}) {
   const icon = opts.icon ? (String(opts.icon).trim().startsWith("<") ? opts.icon : esc(opts.icon)) : TOAST_ICON[kind];
   const sub = opts.sub ?? TOAST_TAG[kind];
   const el = frag(`<div class="toast k-${kind}" role="status"><span class="toast-icon">${icon}</span><span class="toast-text">${sub ? `<small>${esc(sub)}</small>` : ""}<b>${esc(text)}</b></span></div>`);
+  // In a run, toasts are one-at-a-time and brief so they never stack toward the road
+  const inRun = !!document.querySelector("#panel-hud:not(.hidden)");
+  if (inRun) while (host.firstElementChild) host.firstElementChild.remove();
   host.appendChild(el);
   while (host.children.length > 3) host.firstElementChild.remove();
-  const ms = opts.ms ?? (kind === "achievement" ? 3600 : 2600);
+  const ms = opts.ms ?? (inRun ? 1500 : kind === "achievement" ? 3600 : 2600);
   setTimeout(() => {
     el.classList.add("out");
     setTimeout(() => el.remove(), 320);

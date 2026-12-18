@@ -360,7 +360,7 @@ export function createAtmosphere({ scene, camera, gfx }) {
         state.nextStrike = 4 + Math.random() * 9;
         const dist = Math.random();
         if (state.onThunder) state.onThunder(dist);
-        gfx.flash(0.35 + (1 - dist) * 0.35, 0xdfe6ff);
+        gfx.flash(0.08 + (1 - dist) * 0.12, 0xdfe6ff); // a glint, never a white-out over the road
       }
       if (state.strike > 0) {
         state.strike = Math.max(0, state.strike - dt * 3.2);

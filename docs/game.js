@@ -486,11 +486,15 @@ function hideCoach() {
   if (hudCoach) hudCoach.classList.add("hidden");
 }
 
+let coachTimer = 0;
 function showCoachTip(text) {
   if (!hudCoach || !hudCoachText) return;
   coachActive = true;
   hudCoachText.textContent = text;
   hudCoach.classList.remove("hidden");
+  // Auto-advance: never make the player take a hand off the wheel mid-run
+  clearTimeout(coachTimer);
+  coachTimer = setTimeout(() => { if (coachActive) advanceCoach(); }, 5500);
 }
 
 function advanceCoach() {
@@ -502,24 +506,12 @@ function advanceCoach() {
   showCoachTip(coachQueue.shift());
 }
 
+/**
+ * First-run coach tips used to pop up mid-run over the road. The how-to (shown before the first
+ * run) already covers the cops meter, NOS and fuel, so runs now stay popup-free.
+ */
 function maybeStartCoach() {
-  const seen = loadHintsSeen();
-  if (seen.coach) return;
-  coachQueue = [
-    "Top meter = how close the COPS are. Slowing or braking lets them catch up — full = Busted!",
-    "Near-misses charge the NOS ring (bottom right). When it glows, swipe up to fire it.",
-    "Bottom green = FUEL. Keep it topped at curb stations or you will coast into the cops.",
-  ];
-  // Defer until boarding + pull-out finish so the tip sits on a live HUD
-  const wait = () => {
-    if (!alive) return;
-    if (boarding || intro) {
-      requestAnimationFrame(wait);
-      return;
-    }
-    if (running) advanceCoach();
-  };
-  requestAnimationFrame(wait);
+  if (!loadHintsSeen().coach) writeHintsSeen({ coach: true });
 }
 
 function showPumpPanel(show) {
@@ -2592,6 +2584,7 @@ function endRun(reason, { quiet = false } = {}) {
   if (hudGasWarn) hudGasWarn.classList.add("hidden");
   if (goTitle) goTitle.textContent = reason === "bust" ? "Busted!" : "Wrecked!";
   if (dailyRun && distance > 100) award("daily");
+  flushAchievements();
   ui.flashDamage?.();
   ui.haptic?.(reason === "bust" ? [40, 60, 40] : [80]);
   ui.setCinematic?.(false);
@@ -3984,6 +3977,7 @@ function endRunQuiet() {
   gasVisit = null;
   showPumpPanel(false);
   ui.setCinematic?.(false);
+  flushAchievements();
 }
 document.getElementById("btn-howto")?.addEventListener("click", () => {
   openHowto({ thenPlay: false });
@@ -4343,8 +4337,7 @@ function updateRoadblocks() {
   if (!roadblock && distance > nextWaveAt && heat > 40 && !gasVisit) {
     if (spawnRoadblock()) {
       nextWaveAt = distance + waveEvery;
-      playSfx("roadblockWarn");
-      showHudToast("ROADBLOCK AHEAD", "info");
+      playSfx("roadblockWarn"); // the route sign shows ROADBLOCK + the gap; no extra popup
     } else nextWaveAt = distance + 40;
   } else if (!roadblock && distance > nextWaveAt + 400) {
     nextWaveAt = distance + waveEvery * 0.5;
@@ -4489,12 +4482,21 @@ function showHudToast(text, kind = "info") {
 // ---------- Achievements ----------
 let heliExposure = 0;
 let weatherDistStart = 0;
+const pendingAchievements = [];
+/** Unlock now; announce on the game-over screen so nothing pops up over the road mid-run. */
 function award(id) {
   const def = unlockAchievement(id);
   if (!def) return;
+  if (running && alive) { pendingAchievements.push(def); return; }
+  announceAchievement(def);
+}
+function announceAchievement(def) {
   const { done, total } = achievementCount();
   ui.showToast(def.title, { kind: "achievement", sub: `${def.desc} · ${done}/${total}` });
   playSfx("achievement");
+}
+function flushAchievements() {
+  pendingAchievements.splice(0).forEach((def, i) => setTimeout(() => announceAchievement(def), 900 + i * 1400));
 }
 function checkAchievements(dt) {
   if (!(running && alive)) return;
@@ -4645,7 +4647,7 @@ let nosCharge = 0.35;
 function addNos(amount) {
   const before = nosCharge;
   nosCharge = Math.min(1, nosCharge + amount);
-  if (before < 1 && nosCharge >= 1) { playSfx("powerup"); showHudToast("NOS READY", "info"); ui.haptic?.([10, 30, 10]); }
+  if (before < 1 && nosCharge >= 1) { playSfx("powerup"); ui.haptic?.([10, 30, 10]); } // the NOS ring glows — no popup
 }
 function activateNos() {
   if (!(running && alive) || gasVisit || nosCharge < 1) return false;

@@ -2079,3 +2079,33 @@ html.reduce-motion .threat.on i { opacity: 1; }
 @container stage (max-width: 340px) {
   .panel.hud { font-size: calc(14px * var(--hud-scale)); }
 }
+
+/* ======================================================================
+   Road-clear rule (in-run): nothing may cover the road ahead.
+   Everything mid-run lives in the sky band above the horizon (≤ ~25% of the
+   stage height) or in the gauge strip below the car — compact, one at a time.
+   ====================================================================== */
+/* Toasts dock top-right under the cash readout: one line, one at a time */
+#panel-hud:not(.hidden) ~ .ui-toasts {
+  top: calc(var(--sat) + 3.5em);
+  left: auto;
+  right: calc(12px + var(--sar));
+  transform: none;
+  width: auto;
+  max-width: 54%;
+  align-items: flex-end;
+  font-size: calc(13px * var(--hud-scale));
+}
+#panel-hud:not(.hidden) ~ .ui-toasts .toast { padding: 0.3em 0.75em 0.3em 0.35em; gap: 0.45em; }
+#panel-hud:not(.hidden) ~ .ui-toasts .toast small { display: none; }
+#panel-hud:not(.hidden) ~ .ui-toasts .toast-icon { width: 1.5em; height: 1.5em; }
+#panel-hud:not(.hidden) ~ .ui-toasts .toast-text b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Route sign: a slim board directly under the cops meter */
+.route-sign { top: calc(var(--sat) + 9.8em); width: min(80%, 17em); font-size: 0.8em; } /* 9.8em × 0.8 ≈ 125 px: just under the cops meter */
+.route-sign .rs-opt .keycap { display: none; }
+/* Cue chips (wrong way, low fuel, light, coach) slide under the sign when both show */
+#panel-hud:has(.route-sign.on) .hud-cue-stack { top: calc(var(--sat) + 12.6em); }
+.hud-cue-stack { top: calc(var(--sat) + 7.9em); }
+.hud-coach { font-size: 0.82em; padding: 0.55em 0.7em 0.5em; }
+.hud-coach-text { margin-bottom: 0.35em; }

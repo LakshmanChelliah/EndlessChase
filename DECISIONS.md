@@ -71,3 +71,9 @@ Calls made on the owner's behalf during the autonomous pass. Newest at the botto
 - **Crash camera + scrape grace** — juice and fairness.
 - **Vendored three.js + fonts** — no CDN dependency; offline-capable and testable.
 - **Bench + screenshot harnesses** (`tests/bench.mjs`, `tests/shots.mjs`) — repeatable perf / visual checks.
+19. **Road-clear rule (owner: mid-run popups hid the road and caused crashes).** Nothing may cover the road
+    during a run. In-run toasts are a single one-line pill under the cash readout (1.5 s, replaces the previous
+    one); the fork/roadblock sign is a slim board under the cops meter; achievements unlock silently and are
+    announced on the game-over screen; "ROADBLOCK AHEAD" and "NOS READY" popups were dropped (the sign and the
+    glowing NOS ring already say it); first-run coach cards no longer appear mid-run (the how-to covers them);
+    storm lightning is a brief glint instead of a near white-out.
