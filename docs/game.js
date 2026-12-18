@@ -105,28 +105,28 @@ const HINTS_KEY = "EndlessChase.Hints.v1";
 const HOWTO_STEPS = [
   {
     title: "STEER",
-    body: "Swipe left/right or press A/D to change lanes. In the city, stay LEFT of the double yellow — the right lanes are oncoming.",
+    body: "Swipe left/right (or A/D, ←/→, gamepad D-pad) to change lanes. In the city the right-hand lanes are oncoming — the highway is one-way.",
     callout: "",
   },
   {
     title: "BRAKE & GO",
-    body: "Swipe down or press S for a sticky brake. Swipe up, W, or Space to go again. Braking cools speed but heats up the cops.",
+    body: "Swipe down (S / ↓) for a sticky brake; swipe up (W / ↑ / Space) to go again. Braking dodges trouble but lets the cops close in.",
     callout: "",
   },
   {
-    title: "THE GETAWAY",
-    body: "Weave traffic, take turn ramps into new biomes, and grab cash for the Garage. Skim past a car for a near-miss boost. Crash or get caught = run over.",
-    callout: "Close lane weave = short BOOST",
+    title: "NOS & COMBOS",
+    body: "Skim past cars for near-misses. Chain them inside the timer for a combo payout. Near-misses, cash and busted roadblocks charge NOS — swipe up (or tap the NOS ring) when it glows.",
+    callout: "Close weave = BOOST · full ring = NOS",
   },
   {
-    title: "HUD BARS",
-    body: "Top COPS bar fills when you slow, brake, or run empty — full bar means Busted. Bottom FUEL drains while you drive.",
-    callout: "COPS = police heat · FUEL = tank · MPH = speed",
+    title: "THE HEAT",
+    body: "The COPS meter is how close they are. Cops ride your bumper and flank you; a cop that wobbles toward you is about to ram — change lanes. Roadblocks always leave one gap. Max heat brings a helicopter: juke out of its searchlight.",
+    callout: "Drive fast to cool off · slow down and they catch you",
   },
   {
-    title: "FILL GAS",
-    body: "Watch for the flickering GAS sign, pull into the outer curb lane, swipe toward the station to pull in, then HOLD TO FILL. Cops close in while you pump — release and merge before you get busted.",
-    callout: "Empty tank forces a slow coast that fills the COPS bar.",
+    title: "ROUTES & GAS",
+    body: "Forks show a sign: steer into the side you want — on-ramps lead to the faster highway, exits bring you back. Flickering GAS sign? Pull into the curb lane, swipe toward it and HOLD TO FILL before the cops arrive.",
+    callout: "Every run rolls new weather and time of day",
   },
 ];
 const howtoStepEl = document.getElementById("howto-step");
@@ -504,7 +504,8 @@ function maybeStartCoach() {
   const seen = loadHintsSeen();
   if (seen.coach) return;
   coachQueue = [
-    "Top bar = COPS. Slowing or braking fills it — full = Busted!",
+    "Top meter = how close the COPS are. Slowing or braking lets them catch up — full = Busted!",
+    "Near-misses charge the NOS ring (bottom right). When it glows, swipe up to fire it.",
     "Bottom green = FUEL. Keep it topped at curb stations or you will coast into the cops.",
   ];
   // Defer until boarding + pull-out finish so the tip sits on a live HUD

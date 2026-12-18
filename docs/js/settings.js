@@ -14,8 +14,8 @@ export const QUALITY_TIERS = ["low", "medium", "high", "ultra"];
 export const DEFAULT_KEYBINDS = {
   left: ["ArrowLeft", "KeyA"],
   right: ["ArrowRight", "KeyD"],
-  brake: ["ArrowDown", "KeyS", "Space"],
-  boost: ["ArrowUp", "KeyW", "ShiftLeft"],
+  brake: ["ArrowDown", "KeyS"],
+  boost: ["ArrowUp", "KeyW", "Space"],
   pause: ["Escape", "KeyP"],
 };
 
