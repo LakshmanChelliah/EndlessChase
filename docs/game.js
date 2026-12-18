@@ -65,6 +65,7 @@ import {
 } from "./js/audio/index.js?v=1";
 import { getSettings, onSettingsChange, actionForKey } from "./js/settings.js";
 import * as ui from "./js/ui/index.js";
+import { unlock as unlockAchievement, achievementCount } from "./js/achievements.js?v=1";
 import { createGfx } from "./js/gfx/renderer.js?v=1";
 import { createAtmosphere, rollConditions } from "./js/gfx/atmosphere.js?v=1";
 import { createParticles } from "./js/gfx/particles.js?v=1";
@@ -2568,6 +2569,7 @@ function endRun(reason, { quiet = false } = {}) {
   hideGasHint();
   if (hudGasWarn) hudGasWarn.classList.add("hidden");
   if (goTitle) goTitle.textContent = reason === "bust" ? "Busted!" : "Wrecked!";
+  if (dailyRun && distance > 100) award("daily");
   ui.flashDamage?.();
   ui.haptic?.(reason === "bust" ? [40, 60, 40] : [80]);
   ui.setCinematic?.(false);
@@ -2621,14 +2623,17 @@ function scrapeCar(t) {
   ui.flashDamage?.();
   ui.haptic?.([30]);
   showHudToast("SCRAPED!", "info");
+  setTimeout(() => { if (alive) award("scrape"); }, 1500);
 }
 
 /** Crash camera: a beat of slow-motion orbit before the game-over card. */
 let crashSeq = null;
 function crash() { beginCrashSeq("wreck"); }
 function bust() { beginCrashSeq("bust"); }
+let lastCrashTrace = "";
 function beginCrashSeq(reason) {
   if (crashSeq || !alive) return;
+  lastCrashTrace = reason + " " + (new Error().stack || "").split("\n").slice(2, 5).join(" | ");
   if (getSettings().reduceMotion) { endRun(reason); return; }
   crashSeq = { reason, t: 0, dur: reason === "bust" ? 0.8 : 0.95, yaw0: player.rotation.y, spin: (Math.random() < 0.5 ? -1 : 1) * (reason === "bust" ? 0.2 : 1.1) };
   running = false;
@@ -3004,6 +3009,10 @@ function resetRunState() {
   transitionCloseLanes = [];
   sirenOpeningT = 0;
   sirenSmoothVol = 0;
+  nosCharge = 0.35;
+  heliExposure = 0;
+  weatherDistStart = 0;
+  camRoll = 0;
 }
 
 /**
@@ -3120,6 +3129,10 @@ function prepareRunFromMenu() {
   sirenSmoothVol = 0;
   coachQueue = [];
   coachActive = false;
+  nosCharge = 0.35;
+  heliExposure = 0;
+  weatherDistStart = 0;
+  camRoll = 0;
 
   // Extend the quiet street ahead so pull-out has road to land on
   while (activeSegments.length < 10) spawnSegment();
@@ -4138,6 +4151,7 @@ function registerDodge(cop) {
   heat = Math.max(0, heat - 6);
   playSfx("whoosh", { pan: cop.position.x > player.position.x ? -0.6 : 0.6 });
   showHudToast("DODGED!", "milestone");
+  award("dodge");
 }
 
 // ---------------- roadblocks ----------------
@@ -4225,13 +4239,13 @@ function makeHelicopter() {
   const nav = new THREE.Sprite(strobeRed);
   nav.position.set(0, -0.6, 1.2);
   nav.scale.set(1.4, 1.4, 1);
-  const beamGeo = new THREE.ConeGeometry(2.4, 16, 20, 1, true);
+  const beamGeo = new THREE.ConeGeometry(1.7, 16, 20, 1, true);
   beamGeo.translate(0, -8, 0);
-  const beam = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ map: getTextures().beam, color: 0xdfe8ff, transparent: true, opacity: 0.12, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false }));
+  const beam = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ map: getTextures().beam, color: 0xdfe8ff, transparent: true, opacity: 0.045, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.FrontSide, fog: false }));
   beam.name = "beam";
   const spotGeo = new THREE.PlaneGeometry(6, 6);
   spotGeo.rotateX(-Math.PI / 2);
-  const spot = new THREE.Mesh(spotGeo, new THREE.MeshBasicMaterial({ map: getTextures().pool, color: 0xe8f0ff, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+  const spot = new THREE.Mesh(spotGeo, new THREE.MeshBasicMaterial({ map: getTextures().pool, color: 0xe8f0ff, transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
   spot.name = "spot";
   spot.renderOrder = 2;
   g.add(body, boom, rotor, blade, nav, beam);
@@ -4350,6 +4364,34 @@ function updateChaseDirector(dt, nowSec) {
 /** Toast shim — routed to the HUD module once it is wired. */
 function showHudToast(text, kind = "info") {
   ui.showToast(text, { kind: kind === "milestone" ? "milestone" : kind === "achievement" ? "achievement" : "info" });
+}
+
+// ---------- Achievements ----------
+let heliExposure = 0;
+let weatherDistStart = 0;
+function award(id) {
+  const def = unlockAchievement(id);
+  if (!def) return;
+  const { done, total } = achievementCount();
+  ui.showToast(def.title, { kind: "achievement", sub: `${def.desc} · ${done}/${total}` });
+  playSfx("achievement");
+}
+function checkAchievements(dt) {
+  if (!(running && alive)) return;
+  if (distance >= 1000) award("d1000");
+  if (distance >= 3000) award("d3000");
+  if (combo.count >= 5) award("combo5");
+  if (combo.count >= 10) award("combo10");
+  if (runExtras.roadblocksCleared >= 1) award("roadblock");
+  if (runExtras.roadblocksCleared >= 3) award("roadblock3");
+  if (activeBiome === "highway") award("onramp");
+  heliExposure = heli ? heliExposure + dt : 0;
+  if (heliExposure >= 20) award("heli");
+  const w = runConditions?.weather;
+  if (distance - weatherDistStart >= 500) {
+    if (w === "storm") award("storm");
+    if (w === "snow") award("snow");
+  }
 }
 
 // ---------- Per-frame presentation (gfx / audio / vehicle feel) ----------
@@ -4484,6 +4526,7 @@ function addNos(amount) {
 function activateNos() {
   if (!(running && alive) || gasVisit || nosCharge < 1) return false;
   nosCharge = 0;
+  award("nos");
   applySpeedBoost(1.38, 2.4);
   heat = Math.max(heatFloor(), heat - 10);
   playSfx("boost");
@@ -5132,7 +5175,7 @@ function tick(now) {
       }
     }
 
-    if (!gasVisit) updateChaseDirector(dt, now / 1000);
+    if (!gasVisit) { updateChaseDirector(dt, now / 1000); checkAchievements(dt); }
     else updateStrobes(now / 1000);
     ui.updateHud(buildHudState());
     const distFloor = Math.floor(distance);
@@ -5348,6 +5391,8 @@ window.__endlessChase = {
   /** QA: freeze the sim + HUD writes without opening the pause menu. */
   debugFreeze: (on = true) => { paused = !!on; if (!on) last = performance.now(); return paused; },
   debugParticles: () => particles.debug(),
+  debugLastCrash: () => lastCrashTrace,
+  debugClearCivilians: () => { for (let i = activeTraffic.length - 1; i >= 0; i--) { const t = activeTraffic[i]; if (t.userData.police) continue; activeTraffic.splice(i, 1); returnTrafficCar(t); } while (activeCross.length) returnCross(activeCross.pop()); },
   _scene: () => scene,
   _gfx: () => gfx,
   debugRainColor: (hex, op) => particles.setRainColor(hex, op),
