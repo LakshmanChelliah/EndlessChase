@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   Endless Chase — SFX audition page (debug / design).
-  Procedural NES-style cues from js/sfx.js. Not linked from the main menu.
+  Procedural audio from js/audio/index.js (sfx, engine, music, ambience, spatial). Not linked from the main menu.
 -->
 <html lang="en">
 <head>
@@ -9,10 +9,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
   <title>Endless Chase — SFX Preview</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet" />
   <style>
+    @font-face {
+      font-family: "Press Start 2P";
+      src: url("vendor/fonts/press-start-2p-latin-400-normal.woff2") format("woff2");
+      font-display: swap;
+    }
     :root {
       --bg0: #0d1020;
       --bg1: #1a1f38;
@@ -110,72 +112,198 @@
       flex-direction: column;
       gap: 6px;
     }
+    h2 {
+      font-size: 10px;
+      color: var(--accent);
+      margin: 28px 0 10px;
+    }
+    .panel {
+      background: var(--panel);
+      border: 2px solid #3a4468;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 8px;
+    }
+    .ctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .ctl label { min-width: 110px; color: var(--muted); }
+    .ctl input[type=range] { flex: 1; min-width: 140px; }
+    select, input[type=number] { font-family: inherit; font-size: 8px; background: var(--btn); color: var(--ink); border: 2px solid #5a6aa0; padding: 6px; }
+    .readout { color: var(--ok); font-size: 7px; line-height: 1.8; white-space: pre-wrap; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <h1>SFX PREVIEW</h1>
+    <h1>AUDIO PREVIEW</h1>
     <p class="sub">
-      Procedural NES cues for Endless Chase.
-      Click Play to unlock audio, then audition each sound.
+      Procedural audio for Endless Chase (no files, CC0 by construction).
+      Click anything to unlock audio, then audition each system.
       <a href="./">← Back to game</a>
     </p>
     <p id="status" class="status" aria-live="polite"></p>
+
+    <h2>MIXER</h2>
+    <div class="panel">
+      <div class="ctl"><label for="vol-master">Master</label><input id="vol-master" type="range" min="0" max="1" step="0.01" /></div>
+      <div class="ctl"><label for="vol-music">Music</label><input id="vol-music" type="range" min="0" max="1" step="0.01" /></div>
+      <div class="ctl"><label for="vol-sfx">SFX</label><input id="vol-sfx" type="range" min="0" max="1" step="0.01" /></div>
+      <div class="ctl"><label for="vol-muted">Muted</label><input id="vol-muted" type="checkbox" />
+        <button type="button" id="btn-duck">Duck music</button></div>
+    </div>
+
+    <h2>ENGINE</h2>
+    <div class="panel">
+      <div class="ctl"><button type="button" id="eng-start">Start</button><button type="button" class="stop" id="eng-stop">Stop</button>
+        <button type="button" id="eng-pop">Boost pop</button><button type="button" id="eng-sweep">Auto sweep</button></div>
+      <div class="ctl"><label for="eng-speed">Speed</label><input id="eng-speed" type="range" min="0" max="1" step="0.005" value="0" /></div>
+      <div class="ctl"><label for="eng-throttle">Throttle</label><input id="eng-throttle" type="range" min="0" max="1" step="0.01" value="0.8" /></div>
+      <div class="ctl"><label for="eng-boost">Boost</label><input id="eng-boost" type="checkbox" />
+        <label for="eng-brake">Braking</label><input id="eng-brake" type="checkbox" /></div>
+      <div id="eng-read" class="readout"></div>
+    </div>
+
+    <h2>MUSIC</h2>
+    <div class="panel">
+      <div class="ctl"><button type="button" id="mus-start">Start</button><button type="button" class="stop" id="mus-stop">Stop</button>
+        <label for="mus-seed">Seed</label><input id="mus-seed" type="number" value="1" style="width:90px" />
+        <button type="button" id="mus-seed-apply">Apply seed</button></div>
+      <div class="ctl"><label for="mus-int">Intensity</label><input id="mus-int" type="range" min="0" max="1" step="0.01" value="0.3" /></div>
+      <div class="ctl" id="mus-stingers"></div>
+      <div id="mus-read" class="readout"></div>
+    </div>
+
+    <h2>AMBIENCE</h2>
+    <div class="panel">
+      <div class="ctl"><label for="amb-weather">Weather</label>
+        <select id="amb-weather"><option>clear</option><option>overcast</option><option selected>rain</option><option>storm</option><option>fog</option><option>snow</option></select>
+        <select id="amb-tod" aria-label="Time of day"><option>dawn</option><option>day</option><option>golden</option><option>dusk</option><option selected>night</option></select></div>
+      <div class="ctl"><label for="amb-int">Intensity</label><input id="amb-int" type="range" min="0" max="1" step="0.01" value="1" /></div>
+      <div class="ctl"><button type="button" id="amb-start">Apply</button><button type="button" class="stop" id="amb-stop">Stop</button>
+        <button type="button" id="amb-thunder-near">Thunder near</button><button type="button" id="amb-thunder-far">Thunder far</button></div>
+      <div class="ctl"><label for="amb-skid">Tire screech</label><input id="amb-skid" type="range" min="0" max="1" step="0.01" value="0" /></div>
+    </div>
+
+    <h2>SPATIAL</h2>
+    <div class="panel">
+      <div class="ctl"><button type="button" id="pb-left">Pass left</button><button type="button" id="pb-right">Pass right</button>
+        <button type="button" id="pb-truck">Truck pass</button></div>
+      <div class="ctl"><button type="button" id="sir-start">Siren on</button><button type="button" class="stop" id="sir-stop">Siren off</button></div>
+      <div class="ctl"><label for="sir-pan">Siren pan</label><input id="sir-pan" type="range" min="-1" max="1" step="0.01" value="0" /></div>
+      <div class="ctl"><label for="sir-dist">Siren distance</label><input id="sir-dist" type="range" min="0" max="1" step="0.01" value="0.2" /></div>
+      <div class="ctl"><label for="sir-close">Closing speed</label><input id="sir-close" type="range" min="-1" max="1" step="0.01" value="0" /></div>
+    </div>
+
+    <h2>SFX</h2>
     <div id="list" class="list"></div>
   </div>
   <script type="module">
-    import {
-      SFX_CATALOG, playSfx, stopSfx, unlockSfxAudio,
-    } from "./js/sfx.js?v=2";
+    import * as A from "./js/audio/index.js?v=1";
+    import { getSettings, updateSettings } from "./js/settings.js";
 
-    const list = document.getElementById("list");
-    const status = document.getElementById("status");
+    window.__audio = A;
+    const $ = (id) => document.getElementById(id);
+    const list = $("list");
+    const status = $("status");
+    const setStatus = (msg) => { status.textContent = msg; };
+    const on = (id, fn) => $(id).addEventListener("click", () => { A.unlockAudio(); fn(); });
 
-    function setStatus(msg) {
-      status.textContent = msg;
+    // Mixer ↔ settings
+    const s0 = getSettings();
+    $("vol-master").value = s0.masterVol; $("vol-music").value = s0.musicVol; $("vol-sfx").value = s0.sfxVol; $("vol-muted").checked = s0.muted;
+    for (const [id, key] of [["vol-master", "masterVol"], ["vol-music", "musicVol"], ["vol-sfx", "sfxVol"]]) {
+      $(id).addEventListener("input", (e) => updateSettings({ [key]: +e.target.value }));
+    }
+    $("vol-muted").addEventListener("change", (e) => updateSettings({ muted: e.target.checked }));
+    on("btn-duck", () => { A.duck(0.7, 1.2); setStatus("Duck music 70% for 1.2s"); });
+
+    // Engine
+    let sweep = null;
+    const engState = () => ({ speed01: +$("eng-speed").value, throttle01: +$("eng-throttle").value, boost: $("eng-boost").checked, braking: $("eng-brake").checked });
+    on("eng-start", () => { A.startEngine(); A.setEngineState(engState()); setStatus("Engine on"); });
+    on("eng-stop", () => { A.stopEngine(); if (sweep) { clearInterval(sweep); sweep = null; } setStatus("Engine off"); });
+    on("eng-pop", () => A.engineBoostPop());
+    on("eng-sweep", () => {
+      A.startEngine();
+      if (sweep) { clearInterval(sweep); sweep = null; return; }
+      let v = 0;
+      sweep = setInterval(() => { v += 0.004; if (v > 1) v = 0; $("eng-speed").value = v; A.setEngineState(engState()); }, 33);
+    });
+    for (const id of ["eng-speed", "eng-throttle", "eng-boost", "eng-brake"]) $(id).addEventListener("input", () => A.setEngineState(engState()));
+
+    // Music
+    on("mus-start", () => { A.setMusicIntensity(+$("mus-int").value); A.startMusic(); setStatus("Music on"); });
+    on("mus-stop", () => { A.stopMusic(1.5); setStatus("Music fading out"); });
+    on("mus-seed-apply", () => { A.setMusicSeed(+$("mus-seed").value); setStatus("Seed applied (next bar)"); });
+    $("mus-int").addEventListener("input", (e) => A.setMusicIntensity(+e.target.value));
+    for (const k of ["bust", "wreck", "nearMiss", "milestone", "boost"]) {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = k; b.dataset.stinger = k;
+      b.addEventListener("click", () => { A.unlockAudio(); A.musicStinger(k); setStatus(`Stinger: ${k}`); });
+      $("mus-stingers").appendChild(b);
     }
 
-    for (const item of SFX_CATALOG) {
+    // Ambience
+    const amb = () => ({ weather: $("amb-weather").value, timeOfDay: $("amb-tod").value, intensity01: +$("amb-int").value });
+    on("amb-start", () => { A.setAmbience(amb()); setStatus(`Ambience: ${$("amb-weather").value} / ${$("amb-tod").value}`); });
+    on("amb-stop", () => { A.stopAmbience(); setStatus("Ambience off"); });
+    for (const id of ["amb-weather", "amb-tod", "amb-int"]) $(id).addEventListener("input", () => { A.unlockAudio(); A.setAmbience(amb()); });
+    on("amb-thunder-near", () => A.thunder(0.1));
+    on("amb-thunder-far", () => A.thunder(0.9));
+    $("amb-skid").addEventListener("input", (e) => { A.unlockAudio(); A.setSkid(+e.target.value); });
+    $("amb-skid").addEventListener("change", (e) => { e.target.value = 0; A.setSkid(0); });
+
+    // Spatial
+    on("pb-left", () => A.playPassBy({ pan: -1, relSpeed01: 0.8 }));
+    on("pb-right", () => A.playPassBy({ pan: 1, relSpeed01: 0.8 }));
+    on("pb-truck", () => A.playPassBy({ pan: 0.7, relSpeed01: 0.5, big: true }));
+    const sirSp = () => A.setSirenSpatial({ pan: +$("sir-pan").value, dist01: +$("sir-dist").value, closingSpeed01: +$("sir-close").value });
+    on("sir-start", () => { A.startSiren(); A.setSirenVolume(0.7); sirSp(); setStatus("Siren on"); });
+    on("sir-stop", () => { A.stopSiren(); setStatus("Siren off"); });
+    for (const id of ["sir-pan", "sir-dist", "sir-close"]) $(id).addEventListener("input", sirSp);
+
+    // Readouts
+    setInterval(() => {
+      const e = A.getEngineDebug();
+      $("eng-read").textContent = e.running ? `gear ${e.gear}  rpm ${e.rpm}` : "";
+      const m = A.getMusicDebug();
+      $("mus-read").textContent = m.playing ? `bpm ${m.bpm}  root ${m.root}  bar ${m.bar}  intensity ${m.intensity}` : "";
+    }, 150);
+
+    // SFX list
+    let comboLevel = 0;
+    for (const item of A.SFX_CATALOG) {
       const row = document.createElement("div");
       row.className = "row";
-
       const meta = document.createElement("div");
       meta.className = "meta";
       meta.innerHTML = `<p class="label"><span class="id">${item.id}</span> — ${item.label}</p>`
         + `<p class="desc">${item.desc}</p>`;
-
       const actions = document.createElement("div");
       actions.className = "actions";
-
-      const playBtn = document.createElement("button");
-      playBtn.type = "button";
-      playBtn.textContent = item.id === "gasFill" ? "Start" : "Play";
-      playBtn.addEventListener("click", () => {
-        unlockSfxAudio();
-        playSfx(item.id);
-        setStatus(`Playing: ${item.id}`);
-      });
-      actions.appendChild(playBtn);
-
-      if (item.id === "gasFill") {
-        const stopBtn = document.createElement("button");
-        stopBtn.type = "button";
-        stopBtn.className = "stop";
-        stopBtn.textContent = "Stop";
-        stopBtn.addEventListener("click", () => {
-          stopSfx("gasFill");
-          setStatus("Stopped: gasFill");
-        });
-        actions.appendChild(stopBtn);
+      const addBtn = (label, fn, cls) => {
+        const b = document.createElement("button");
+        b.type = "button"; b.textContent = label; b.dataset.sfx = item.id;
+        if (cls) b.className = cls;
+        b.addEventListener("click", () => { A.unlockSfxAudio(); fn(); });
+        actions.appendChild(b);
+      };
+      if (item.id === "combo") {
+        addBtn("Play", () => { comboLevel = comboLevel >= 12 ? 1 : comboLevel + 1; A.playSfx("combo", { level: comboLevel }); setStatus(`Playing: combo level ${comboLevel}`); });
+      } else if (item.id === "countdown") {
+        addBtn("Beep", () => { A.playSfx("countdown"); setStatus("Playing: countdown"); });
+        addBtn("GO", () => { A.playSfx("countdown", { final: true }); setStatus("Playing: countdown GO"); });
+      } else {
+        addBtn(item.loop ? "Start" : "Play", () => { A.playSfx(item.id); setStatus(`Playing: ${item.id}`); });
       }
-
+      if (item.loop) addBtn("Stop", () => { A.stopSfx(item.id); setStatus(`Stopped: ${item.id}`); }, "stop");
       row.appendChild(meta);
       row.appendChild(actions);
       list.appendChild(row);
     }
 
     // Unlock on first pointer anywhere (iOS-friendly)
-    document.body.addEventListener("pointerdown", () => unlockSfxAudio(), { once: true, passive: true });
+    document.body.addEventListener("pointerdown", () => A.unlockAudio(), { once: true, passive: true });
   </script>
 </body>
 </html>

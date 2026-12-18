@@ -4,12 +4,15 @@
  * Flow: unlockSirenAudio() inside Play/Retry gesture → startSiren() →
  * setSirenVolume() from heat bar (see SIREN_* in constants.js).
  * Invariant: AudioContext must be created/resumed in a user gesture (iOS).
- * Shares AudioContext with sfx.js via audio.js (separate master buses).
+ * Shares AudioContext with sfx.js via audio.js; output → mixer "siren" bus
+ * (js/audio/mixer.js) through a stereo panner so setSirenSpatial() can place it.
  */
 
 import {
   ensureAudioContext, unlockAudio, resumeAudio, getAudioContext,
 } from "./audio.js?v=1";
+import { getBus } from "./audio/mixer.js?v=1";
+import { clamp, glide, makePanner } from "./audio/util.js?v=1";
 
 let master = null;
 let osc = null;
@@ -19,6 +22,10 @@ let playing = false;
 let hiTone = true;
 let targetVol = 0;
 let appliedVol = -1;
+let panner = null;
+let filter = null;
+/** Spatial state (persisted across start/stop so a rebuilt voice keeps its placement). */
+const spatial = { pan: 0, dist01: 0, closingSpeed01: 0 };
 
 const FREQ_LO = 680;
 const FREQ_HI = 980;
@@ -33,7 +40,9 @@ function ensureMaster() {
   if (!master) {
     master = ctx.createGain();
     master.gain.value = 0;
-    master.connect(ctx.destination);
+    panner = makePanner(ctx);
+    master.connect(panner);
+    panner.connect(getBus("siren") || ctx.destination);
   }
   return ctx;
 }
@@ -61,7 +70,7 @@ function buildGraph() {
   oscGain = ctx.createGain();
   oscGain.gain.value = 0.55;
 
-  const filter = ctx.createBiquadFilter();
+  filter = ctx.createBiquadFilter();
   filter.type = "lowpass";
   filter.frequency.value = 3200;
   filter.Q.value = 0.5;
@@ -73,6 +82,7 @@ function buildGraph() {
   const t = ctx.currentTime;
   osc.start(t);
   hiTone = true;
+  applySpatial(true);
   scheduleYelp();
 }
 
@@ -85,8 +95,10 @@ function scheduleYelp() {
     const f = hiTone ? FREQ_HI : FREQ_LO;
     try {
       const now = ctx.currentTime;
+      // Short glide between tones (real sirens slew; avoids a hard edge).
       osc.frequency.cancelScheduledValues(now);
-      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.setValueAtTime(osc.frequency.value, now);
+      osc.frequency.setTargetAtTime(f, now, 0.012);
     } catch (_) { /* ignore */ }
   }, YELP_MS);
 }
@@ -98,17 +110,27 @@ function clearYelp() {
   }
 }
 
-function teardownNodes() {
+function teardownNodes(fadeSec = 0) {
   clearYelp();
   const o = osc;
   const g = oscGain;
+  const f = filter;
   osc = null;
   oscGain = null;
+  filter = null;
+  const ctx = getAudioContext();
+  const t = ctx ? ctx.currentTime : 0;
+  if (fadeSec > 0 && g && ctx) {
+    // Fade this voice only (master stays free for an immediate restart).
+    glide(g.gain, 0, t, fadeSec / 4);
+  }
   try {
-    if (o) { o.stop(); o.disconnect(); }
-  } catch (_) { /* ignore */ }
-  try {
-    if (g) g.disconnect();
+    if (o) {
+      o.onended = () => {
+        for (const n of [o, f, g]) { try { n?.disconnect(); } catch (_) { /* ignore */ } }
+      };
+      o.stop(t + fadeSec + 0.01);
+    }
   } catch (_) { /* ignore */ }
 }
 
@@ -122,10 +144,7 @@ export function startSiren() {
   playing = true;
   appliedVol = -1;
   const ctx = getAudioContext();
-  try {
-    master.gain.cancelScheduledValues(ctx.currentTime);
-    master.gain.setValueAtTime(0, ctx.currentTime);
-  } catch (_) { /* ignore */ }
+  glide(master.gain, 0, ctx.currentTime, 0.005);
 }
 
 /** Stop and tear down the siren. */
@@ -134,15 +153,7 @@ export function stopSiren() {
   appliedVol = -1;
   if (!playing) return;
   playing = false;
-  const ctx = getAudioContext();
-  const t = ctx ? ctx.currentTime : 0;
-  try {
-    if (master) {
-      master.gain.cancelScheduledValues(t);
-      master.gain.setValueAtTime(0, t);
-    }
-  } catch (_) { /* ignore */ }
-  teardownNodes();
+  teardownNodes(0.08);
 }
 
 /**
@@ -179,7 +190,35 @@ export function getSirenDebug() {
     ctxState: ctx ? ctx.state : "none",
     targetVol: +targetVol.toFixed(3),
     appliedVol: +appliedVol.toFixed(3),
+    pan: +spatial.pan.toFixed(3),
+    dist01: +spatial.dist01.toFixed(3),
+    closingSpeed01: +spatial.closingSpeed01.toFixed(3),
   };
+}
+
+function applySpatial(instant = false) {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  const tc = instant ? 0.005 : 0.08;
+  if (panner) glide(panner.pan, spatial.pan, t, tc);
+  // Doppler: approaching → sharper (up to ~+70 cents), receding → flatter.
+  if (osc) glide(osc.detune, spatial.closingSpeed01 * 70, t, instant ? 0.005 : 0.15);
+  // Distance → air absorption (far sirens lose their top end).
+  if (filter) glide(filter.frequency, 3200 - spatial.dist01 * 2200, t, tc);
+}
+
+/**
+ * Place the siren in the stereo field with a subtle doppler detune.
+ * Loudness stays owned by setSirenVolume(); this only colours/places it.
+ * @param {{ pan?: number, dist01?: number, closingSpeed01?: number }} p
+ *   pan -1 (left) … 1 (right); dist01 0 near … 1 far; closingSpeed01 -1 receding … 1 approaching
+ */
+export function setSirenSpatial(p = {}) {
+  if (p.pan != null) spatial.pan = clamp(p.pan, -1, 1);
+  if (p.dist01 != null) spatial.dist01 = clamp(p.dist01);
+  if (p.closingSpeed01 != null) spatial.closingSpeed01 = clamp(p.closingSpeed01, -1, 1);
+  if (playing) applySpatial(false);
 }
 
 /**
