@@ -33,9 +33,9 @@ const RAIN_VERT = /* glsl */ `
     vec3 pos = p + vel * position.y * len;
     vec4 mv = modelViewMatrix * vec4(pos, 1.0);
     // Billboard thickness in view space
-    mv.x += position.x * 0.045 * (1.0 + aSeed.w);
+    mv.x += position.x * 0.016 * (1.0 + aSeed.w);
     gl_Position = projectionMatrix * mv;
-    vAlpha = 0.25 + 0.4 * aSeed.w;
+    vAlpha = 0.12 + 0.26 * aSeed.w;
   }
 `;
 const RAIN_FRAG = /* glsl */ `
@@ -101,6 +101,7 @@ export function createParticles(scene, camera, textures) {
     uniforms: { ...shared, uFall: { value: 22 }, uColor: { value: new THREE.Color(0xaec4dc) }, uOpacity: { value: 1 } },
     vertexShader: RAIN_VERT,
     fragmentShader: RAIN_FRAG,
+    side: THREE.DoubleSide, // streaks stretch downward on screen → winding flips
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -274,6 +275,7 @@ export function createParticles(scene, camera, textures) {
       skidMesh.count = Math.min(skidBudget, Math.max(skidMesh.count, skidHead === 0 ? skidBudget : skidHead));
       skidMesh.instanceMatrix.needsUpdate = true;
     },
+    debug() { return { rain: rainGeo.instanceCount, rainVis: rain.visible, snow: snowGeo.drawRange.count, wx: { ...wx }, budget: { ...budget } }; },
     clear() {
       for (const p of puffs) smokeGroup.remove(p.sprite);
       puffs.length = 0;

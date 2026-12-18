@@ -61,9 +61,10 @@ import {
   sirenLevelFromProximity, getSirenDebug,
   playSfx, stopSfx, stopAllSfx,
   startEngine, stopEngine, setEngineState, startMusic, stopMusic, setMusicIntensity, setMusicSeed,
-  musicStinger, setAmbience, stopAmbience, thunder, setSkid, playPassBy, setSirenSpatial, audioTick, duck,
+  musicStinger, setAmbience, stopAmbience, thunder, setSkid, playPassBy, setSirenSpatial, audioTick, duck, getAudioContext,
 } from "./js/audio/index.js?v=1";
 import { getSettings, onSettingsChange, actionForKey } from "./js/settings.js";
+import * as ui from "./js/ui/index.js";
 import { createGfx } from "./js/gfx/renderer.js?v=1";
 import { createAtmosphere, rollConditions } from "./js/gfx/atmosphere.js?v=1";
 import { createParticles } from "./js/gfx/particles.js?v=1";
@@ -221,6 +222,7 @@ function registerNearMiss(car) {
   playSfx("nearMiss");
   if (car.position) playPassBy({ pan: THREE.MathUtils.clamp((laneX - car.position.x) / 3, -1, 1), relSpeed01: Math.min(1, speed / 30), big: false });
   addComboHit();
+  addNos(0.22);
   return true;
 }
 
@@ -1739,7 +1741,6 @@ function clearMenuProps() {
 
 function updateHeatUI() {
   if (!hudHeatFill) return;
-  hudHeatFill.style.width = `${Math.min(100, heat)}%`;
   if (hudHeat) hudHeat.classList.toggle("hot", heat >= 70);
   updateHeatVignette();
 }
@@ -2563,6 +2564,16 @@ function endRun(reason) {
   hideGasHint();
   if (hudGasWarn) hudGasWarn.classList.add("hidden");
   if (goTitle) goTitle.textContent = reason === "bust" ? "Busted!" : "Wrecked!";
+  ui.flashDamage?.();
+  ui.haptic?.(reason === "bust" ? [40, 60, 40] : [80]);
+  ui.setCinematic?.(false);
+  ui.setGameOverStats?.([
+    { label: "Top speed", value: `${runExtras.topSpeed} mph` },
+    { label: "Near misses", value: String(runExtras.nearMisses) },
+    { label: "Best combo", value: runExtras.maxCombo ? `${runExtras.maxCombo}×` : "—" },
+    { label: "Roadblocks", value: String(runExtras.roadblocksCleared) },
+    { label: "Conditions", value: runConditions?.label || "—" },
+  ]);
   goScoreTarget = Math.floor(distance);
   goScoreDisplay = 0;
   if (goScore) goScore.textContent = `0 m`;
@@ -3105,6 +3116,7 @@ function setBoardingUI(on) {
 }
 
 function beginBoarding() {
+  ui.setCinematic?.(true);
   const door = bankDoorWorld();
   if (!menuCrew.length) spawnMenuCrewAtDoor();
 
@@ -3317,6 +3329,7 @@ function beginCurbPullOut() {
 }
 
 function finishIntro() {
+  ui.setCinematic?.(false);
   if (!intro) return;
   const pz = Math.max(0, intro.p3z);
   playerZ = pz;
@@ -3431,7 +3444,10 @@ function onSwipe(dir) {
     }
   }
   if (dir === "down") startBrake();
-  if (dir === "up") resumeThrottle();
+  if (dir === "up") {
+    if (braking) resumeThrottle();
+    else if (!activateNos()) resumeThrottle();
+  }
 }
 
 function emitSwipeFromDelta(dx, dy) {
@@ -3600,18 +3616,21 @@ window.addEventListener("keydown", (e) => {
   }
   // Ignore OS key-repeat so held A/D does not skip lanes
   if (e.repeat) return;
-  if (key === "a" || key === "ArrowLeft") {
+  if (paused) return;
+  const action = actionForKey(e.code);
+  if (action === "left") {
     e.preventDefault();
     onSwipe("left");
-  } else if (key === "d" || key === "ArrowRight") {
+  } else if (action === "right") {
     e.preventDefault();
     onSwipe("right");
-  } else if (key === "s" || key === "ArrowDown") {
+  } else if (action === "brake") {
     e.preventDefault();
-    startBrake();
-  } else if (key === "w" || key === "ArrowUp" || key === " ") {
+    if (braking) resumeThrottle(); else startBrake();
+  } else if (action === "boost") {
     e.preventDefault();
-    resumeThrottle();
+    if (braking) resumeThrottle();
+    else activateNos();
   }
 });
 
@@ -3625,7 +3644,7 @@ window.addEventListener("keyup", (e) => {
     return;
   }
   // Sticky brake: release of S does not resume — only swipe up / W / Space
-  if (key === "s" || key === "ArrowDown") keysBrake = false;
+  if (actionForKey(e.code) === "brake") keysBrake = false;
 });
 
 if (hudMergeBtn) {
@@ -3663,6 +3682,30 @@ document.body.addEventListener("touchmove", (e) => {
   }
 }, { passive: false });
 
+/** Car stats (0..1) for the loadout bars: base car × current upgrades. */
+function loadoutStats(id) {
+  const car = getCar(id) || {};
+  const ups = save.cars?.[id] || {};
+  const k = (base, lvl) => Math.max(0.05, Math.min(1, ((base || 1) - 0.7) / 0.7 + (lvl | 0) * 0.06));
+  return {
+    speed: k(car.speed, ups.topSpeedLevel),
+    accel: k(car.accel, ups.accelerationLevel),
+    handling: k(car.handling, ups.handlingLevel),
+    brakes: k(car.brakes, ups.brakesLevel),
+  };
+}
+
+function openRunLoadout({ daily = dailyRun } = {}) {
+  const seed = daily ? dailySeed() : nextConditionsSeed;
+  ui.openLoadout({
+    save,
+    stats: loadoutStats,
+    conditions: { ...rollConditions(seed), seed, label: (daily ? "Daily run · " : "") + rollConditions(seed).label },
+    dailyAvailable: true,
+    daily,
+  });
+}
+
 document.getElementById("btn-play").onclick = () => {
   unlockSirenAudio();
   playSfx("uiBlip");
@@ -3670,9 +3713,69 @@ document.getElementById("btn-play").onclick = () => {
     openHowto({ thenPlay: true });
     return;
   }
-  startRun();
-  maybeStartCoach();
+  openRunLoadout();
 };
+
+ui.initUi();
+ui.initHud();
+ui.CREDITS.push({ what: "World textures, sky, weather & audio", who: "Generated procedurally in-game", license: "CC0" });
+ui.setUiActionHandler((action, payload = {}) => {
+  switch (action) {
+    case "pause": pauseGame(); break;
+    case "resume": resumeGame(); break;
+    case "restart":
+      resumeGame();
+      if (running || alive || gasVisit) { alive = true; endRunQuiet(); }
+      startRun({ instant: true });
+      break;
+    case "quit":
+      resumeGame();
+      endRunQuiet();
+      fromGameOver = false;
+      setupMenuScene();
+      showPanel("menu");
+      break;
+    case "dailyRun":
+      dailyRun = true;
+      fromGameOverKeepConditions = false;
+      applyConditions(dailySeed());
+      openRunLoadout({ daily: true });
+      break;
+    case "loadoutDaily":
+      dailyRun = !!payload.daily;
+      applyConditions(dailyRun ? dailySeed() : nextConditionsSeed);
+      ui.setLoadoutConditions?.({ ...runConditions, label: (dailyRun ? "Daily run · " : "") + runConditions.label });
+      break;
+    case "loadoutStart": {
+      unlockSirenAudio();
+      dailyRun = !!payload.daily;
+      if (payload.carId && isUnlocked(save, payload.carId) && payload.carId !== save.selectedCar) {
+        selectCar(save, payload.carId);
+        syncPlayerCar();
+        parkPlayerCurbside();
+      }
+      if (dailyRun) applyConditions(dailySeed());
+      startRun();
+      maybeStartCoach();
+      break;
+    }
+    default: break;
+  }
+});
+
+/** Abort a live run without the game-over screen (pause → restart / quit). */
+function endRunQuiet() {
+  alive = false;
+  running = false;
+  intro = null;
+  boarding = null;
+  stopAllSfx();
+  stopSiren();
+  stopDrivingAudio();
+  gasVisit = null;
+  showPumpPanel(false);
+  ui.setCinematic?.(false);
+}
 document.getElementById("btn-howto")?.addEventListener("click", () => {
   openHowto({ thenPlay: false });
 });
@@ -4039,6 +4142,7 @@ function updateRoadblocks() {
   if (roadblock && !roadblock.cleared && playerZ > roadblock.z + 2) {
     roadblock.cleared = true;
     runExtras.roadblocksCleared++;
+    addNos(0.5);
     heat = Math.max(0, heat - 15);
     runCoins += 10;
     save.coins += 10;
@@ -4191,7 +4295,9 @@ function updateChaseDirector(dt, nowSec) {
 }
 
 /** Toast shim — routed to the HUD module once it is wired. */
-let showHudToast = (text) => { if (hudLight) { hudLight.textContent = text; hudLight.style.color = "#ffd75a"; hudLight.classList.remove("hidden"); setTimeout(() => hudLight.classList.add("hidden"), 1300); } };
+function showHudToast(text, kind = "info") {
+  ui.showToast(text, { kind: kind === "milestone" ? "milestone" : kind === "achievement" ? "achievement" : "info" });
+}
 
 // ---------- Per-frame presentation (gfx / audio / vehicle feel) ----------
 const frameFx = { speed01: 0, boost: false, heat01: 0, flash: 0 };
@@ -4308,36 +4414,188 @@ function updateFrameFx(dt) {
   }
   audioTick(dt);
 
-  // FPS overlay (settings.showFps)
-  if (s.showFps) {
-    fpsAccum += dt;
-    fpsFrames++;
-    if (fpsAccum > 0.5) {
-      const ms = (fpsAccum / fpsFrames) * 1000;
-      showFpsOverlay(`${Math.round(1000 / ms)} FPS · ${ms.toFixed(1)} ms · ${gfx.tier.toUpperCase()} ×${gfx.pixelRatio.toFixed(2)} · ${renderer.info.render.calls} calls`);
-      fpsAccum = 0;
-      fpsFrames = 0;
+  ui.showFps(dt * 1000);
+  void s; void fpsAccum; void fpsFrames;
+}
+
+// ---------- NOS (player-fired nitro, charged by skilful driving) ----------
+let nosCharge = 0.35;
+function addNos(amount) {
+  const before = nosCharge;
+  nosCharge = Math.min(1, nosCharge + amount);
+  if (before < 1 && nosCharge >= 1) { playSfx("powerup"); showHudToast("NOS READY", "info"); ui.haptic?.([10, 30, 10]); }
+}
+function activateNos() {
+  if (!(running && alive) || gasVisit || nosCharge < 1) return false;
+  nosCharge = 0;
+  applySpeedBoost(1.38, 2.4);
+  heat = Math.max(heatFloor(), heat - 10);
+  playSfx("boost");
+  musicStinger("boost");
+  gfx.flash(0.18, 0x9fe8ff);
+  return true;
+}
+document.getElementById("hud-boost-gauge")?.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  activateNos();
+});
+
+// ---------- Pause ----------
+let paused = false;
+function pauseGame() {
+  if (paused || !(running && alive) && !gasVisit) return;
+  paused = true;
+  getAudioCtxSafe()?.suspend?.();
+  ui.showPause({ subtitle: runConditions?.label || "" });
+}
+function resumeGame() {
+  if (!paused) return;
+  paused = false;
+  getAudioCtxSafe()?.resume?.();
+  ui.hidePause();
+  last = performance.now();
+}
+function getAudioCtxSafe() {
+  try { return getAudioContext(); } catch (_) { return null; }
+}
+
+// ---------- Gamepad ----------
+const padPrev = {};
+function pollGamepad() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const gp of pads) {
+    if (!gp) continue;
+    const ax = gp.axes[0] || 0;
+    const btn = (i) => !!gp.buttons[i]?.pressed;
+    const state = {
+      left: btn(14) || btn(4) || ax < -0.6,
+      right: btn(15) || btn(5) || ax > 0.6,
+      brake: btn(1) || btn(6) || btn(13),
+      boost: btn(0) || btn(7) || btn(12),
+      pause: btn(9),
+    };
+    const edge = (k) => state[k] && !padPrev[k];
+    if (edge("pause")) { if (paused) resumeGame(); else pauseGame(); }
+    if (!paused) {
+      if (edge("left")) onSwipe("left");
+      if (edge("right")) onSwipe("right");
+      if (edge("brake")) startBrake();
+      if (edge("boost")) { if (braking) resumeThrottle(); else if (!activateNos()) resumeThrottle(); }
     }
-  } else if (fpsEl) {
-    fpsEl.remove();
-    fpsEl = null;
+    Object.assign(padPrev, state);
+    break;
   }
 }
 
-let fpsEl = null;
-function showFpsOverlay(text) {
-  if (!fpsEl) {
-    fpsEl = document.createElement("div");
-    fpsEl.id = "fps-overlay";
-    fpsEl.style.cssText = "position:fixed;left:8px;bottom:calc(8px + env(safe-area-inset-bottom));z-index:99;font:600 11px/1.2 Rajdhani,monospace;color:#9ff;background:rgba(0,0,0,.55);padding:3px 6px;border-radius:4px;pointer-events:none";
-    document.body.appendChild(fpsEl);
+// ---------- HUD state ----------
+const _hudState = {
+  speed: 0, distance: 0, coins: 0, gas01: 0, heat01: 0,
+  boost: { active: false, t01: 0, charge: 0 }, combo: { count: 0, mult: 1, t01: 0 },
+  pursuer: { count: 0, nearestDist01: 1, helicopter: false }, threats: [], upcoming: null,
+  lanes: { count: 4, current: 1, closed: [], oncoming: [] }, highwayMode: false, biome: "city", paused: false,
+};
+let lastHintKey = "";
+function buildHudState() {
+  const h = _hudState;
+  const { layout, usable } = playerControlLayout();
+  h.speed = gasVisit?.phase === "pumping" ? 0 : Math.round(speed * 4);
+  h.distance = Math.floor(distance);
+  h.coins = save.coins;
+  h.gas01 = Math.max(0, Math.min(1, gas / 100));
+  h.heat01 = Math.max(0, Math.min(1, heat / 100));
+  h.boost.active = boostTimer > 0;
+  h.boost.t01 = boostTimer > 0 ? Math.min(1, boostTimer / 2.5) : 0;
+  h.boost.charge = nosCharge;
+  h.combo.count = combo.count;
+  h.combo.mult = combo.mult;
+  h.combo.t01 = combo.timer > 0 ? combo.timer / COMBO_WINDOW : 0;
+  let nearest = Infinity;
+  for (const c of activeChasers) nearest = Math.min(nearest, Math.max(0, playerZ - c.position.z));
+  if (pursuit) nearest = Math.min(nearest, Math.max(0, playerZ - pursuit.position.z));
+  h.pursuer.count = activeChasers.length + (pursuit ? 1 : 0);
+  h.pursuer.nearestDist01 = Number.isFinite(nearest) ? Math.min(1, nearest / 40) : 1;
+  h.pursuer.helicopter = !!heli;
+  // Threats: chasers by side, ram tells, roadblock, cross-traffic hazards, helicopter light
+  const threats = [];
+  for (const c of activeChasers) {
+    const dz = c.position.z - playerZ;
+    const dx = c.position.x - player.position.x;
+    const side = Math.abs(dx) < 1.5 ? 0 : (dx > 0 ? -1 : 1); // world +X is screen-left
+    if (c.userData.ram) threats.push({ side: side || 0, kind: "cop", urgency01: 1 });
+    else if (dz > -14) threats.push({ side: dz > -4 ? side : 0, kind: "cop", urgency01: Math.min(1, 1 - (-dz) / 14) });
   }
-  fpsEl.textContent = text;
+  if (roadblock && !roadblock.cleared) {
+    const d = roadblock.z - playerZ;
+    if (d > 0 && d < 140) threats.push({ side: 0, kind: "roadblock", urgency01: Math.min(1, 1 - d / 140) });
+  }
+  for (const c of activeCross) {
+    if (!c.userData.hazard) continue;
+    const d = c.position.z - playerZ;
+    if (d > -2 && d < 30) threats.push({ side: c.userData.vx > 0 ? 1 : -1, kind: "cross", urgency01: Math.min(1, 1 - d / 30) });
+  }
+  if (inSearchlight) threats.push({ side: 0, kind: "helicopter", urgency01: 0.6 });
+  h.threats = threats;
+  // Upcoming: fork/exit, roadblock, gas, light
+  let up = null;
+  if (turnActive) {
+    up = forkCard(turnActive.left, turnActive.right, 0);
+  } else {
+    for (const seg of activeSegments) {
+      const d = seg.position.z - playerZ;
+      if (d < 0 || d > 90) continue;
+      if (seg.userData.turnOffer && !seg.userData.turnResolved) { up = forkCard(seg.userData.turnLeftBiome, seg.userData.turnRightBiome, d); break; }
+    }
+  }
+  if (!up && roadblock && !roadblock.cleared) {
+    const d = roadblock.z - playerZ;
+    if (d > 0) {
+      const gx = roadblock.gapX;
+      const dir = Math.abs(gx - laneTargetX) < 1 ? null : (gx > laneTargetX ? "left" : "right");
+      up = { kind: "roadblock", label: dir ? "GAP " + (dir === "left" ? "◀" : "▶") : "GAP AHEAD — HOLD", distM: Math.round(d), options: dir ? [{ dir, label: "GAP", input: dir }] : [] };
+    }
+  }
+  if (!up && transitioning && transitionTo) {
+    up = { kind: transitionTo === "highway" ? "onramp" : "offramp", label: biomeLabel(transitionTo), distM: 0 };
+  }
+  h.upcoming = up;
+  h.lanes.count = layout.count;
+  h.lanes.current = Math.max(0, commandedLaneIndex(layout));
+  h.lanes.closed = [...Array(layout.count).keys()].filter((i) => !usable.includes(i));
+  h.lanes.oncoming = [...Array(layout.count).keys()].filter((i) => layout.dirs[i] === -1);
+  h.highwayMode = activeBiome === "highway";
+  h.biome = activeBiome;
+  h.paused = paused;
+  // Contextual control hint near forks
+  const hintKey = up && up.kind === "fork" && up.distM < 40 ? "fork" : "";
+  if (hintKey !== lastHintKey) {
+    lastHintKey = hintKey;
+    if (hintKey) ui.showControlHint("left", "STEER INTO A RAMP TO TAKE IT");
+    else ui.hideControlHint();
+  }
+  return h;
+}
+function forkCard(left, right, d) {
+  return {
+    kind: "fork",
+    label: left === "highway" || right === "highway" ? "HIGHWAY ON-RAMP" : activeBiome === "highway" ? "EXIT" : "JUNCTION",
+    distM: Math.round(d),
+    options: [
+      { dir: "left", label: biomeLabel(left), input: "left" },
+      { dir: "right", label: biomeLabel(right), input: "right" },
+    ],
+  };
 }
 
 function tick(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
+  pollGamepad();
+  if (paused) {
+    gfx.render(scene, camera, 0, frameFx);
+    requestAnimationFrame(tick);
+    return;
+  }
 
   if (gasHintTimer > 0) {
     gasHintTimer -= dt;
@@ -4776,6 +5034,7 @@ function tick(now) {
         writeSave(save);
         noteMissionStat("coins", 1);
         playSfx("coin");
+        addNos(0.04);
       }
     }
 
@@ -4807,17 +5066,13 @@ function tick(now) {
 
     if (!gasVisit) updateChaseDirector(dt, now / 1000);
     else updateStrobes(now / 1000);
-    hudDistance.textContent = `${Math.floor(distance)} m`;
-    hudCoins.textContent = `$${save.coins}`;
+    ui.updateHud(buildHudState());
     const distFloor = Math.floor(distance);
     if (distFloor !== lastMissionDistanceFloor) {
       lastMissionDistanceFloor = distFloor;
       noteMissionStat("distance", 0);
     }
-    if (hudSpeed) {
-      const showSpeed = gasVisit?.phase === "pumping" ? 0 : Math.round(speed * 4);
-      hudSpeed.textContent = `${showSpeed}`;
-    }
+
     if (braking && boostTimer <= 0 && !gasVisit) {
       hudBoost.textContent = "BRAKE";
       hudBoost.classList.add("brake-mode");
@@ -5020,6 +5275,10 @@ window.__endlessChase = {
     heli: !!heli, inSearchlight, combo: { ...combo }, nextWaveAt, extras: { ...runExtras }, heat,
   }),
   debugSpawnRoadblock: () => spawnRoadblock(),
+  debugParticles: () => particles.debug(),
+  _scene: () => scene,
+  _gfx: () => gfx,
+  debugRainColor: (hex, op) => particles.setRainColor(hex, op),
   /** QA: take the next on-ramp immediately. */
   debugGoHighway: () => { beginBiomeTransition("highway"); return { transitioning, to: transitionTo }; },
   /** Snap player into a usable lane center (QA / playtest). */
