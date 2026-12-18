@@ -210,7 +210,7 @@ function addBuilding(root, side, x, z, w, d, h, kind, rnd, look) {
   if (rnd() < 0.6) root.add(box(1.4, 0.9, 1.2, pbr(0x7a7c80, { roughness: 0.6, metalness: 0.4 }), tower.position.x + (rnd() - 0.5) * d * 0.5, roofY + 0.85, z + (rnd() - 0.5) * w * 0.5));
   if (h > 16 && rnd() < 0.5) {
     // Aircraft warning beacon on tall towers
-    const b = box(0.25, 0.25, 0.25, glow(0xff2030, 6, { night: true, key: "beacon" }), tower.position.x, roofY + 1.6, z, { shadow: false });
+    const b = box(0.25, 0.25, 0.25, glow(0xff2030, 6, { night: true, key: "beacon", family: false }), tower.position.x, roofY + 1.6, z, { shadow: false });
     root.add(b);
     root.add(cyl(0.05, 0.05, 1.5, pbr(C.darkMetal), tower.position.x, roofY + 0.9, z, 5));
   } else if (h < 14 && rnd() < 0.35 && kind !== "glass") {
@@ -255,7 +255,7 @@ function addSkyline(root, side, half, rnd, density = 1) {
     m.position.set(x, h / 2, z);
     m.castShadow = false;
     root.add(m);
-    if (rnd() < 0.5) root.add(box(0.4, 0.4, 0.4, glow(0xff2030, 6, { night: true, key: "beacon" }), x, h + 0.6, z, { shadow: false }));
+    if (rnd() < 0.5) root.add(box(0.4, 0.4, 0.4, glow(0xff2030, 6, { night: true, key: "beacon", family: false }), x, h + 0.6, z, { shadow: false }));
   }
 }
 

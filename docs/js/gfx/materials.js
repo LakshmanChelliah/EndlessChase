@@ -105,7 +105,7 @@ export function pbr(color, { roughness = 0.7, metalness = 0, snow = 1, wet = 0.5
 }
 
 /** Self-lit (unaffected by scene lights). intensity > 1 blooms. `night` scales with lights-on. */
-export function glow(color, intensity = 2.5, { night = false, transparent = false, opacity = 1, additive = false, key = "" } = {}) {
+export function glow(color, intensity = 2.5, { night = false, transparent = false, opacity = 1, additive = false, key = "", family = true } = {}) {
   const hex = new THREE.Color(color).getHex();
   return shared(`glow:${hex}:${intensity}:${night}:${transparent}:${opacity}:${additive}:${key}`, () => {
     const m = new THREE.MeshBasicMaterial({
@@ -121,7 +121,7 @@ export function glow(color, intensity = 2.5, { night = false, transparent = fals
       m.userData.nightBase = m.color.clone();
       nightGlows.add(m);
     }
-    if (!transparent && !additive) m.userData.family = `glow:${night ? 1 : 0}`;
+    if (!transparent && !additive && family) m.userData.family = `glow:${night ? 1 : 0}`;
     return m;
   });
 }
@@ -158,6 +158,26 @@ export function setLightsOn(level) {
     const k = m.userData.spriteNight ? Math.max(0, v - 0.15) / 0.85 : 0.12 + 0.88 * v;
     m.color.copy(m.userData.nightBase).multiplyScalar(k);
     if (m.userData.spriteNight) m.visible = k > 0.01;
+  }
+}
+
+/**
+ * Per-frame city light life: aircraft beacons blink, neon signs buzz and occasionally drop out.
+ * Both are single shared materials, so this is two colour writes per frame.
+ */
+export function animateCityLights(t) {
+  const beacon = cache.get("glow:" + new THREE.Color(0xff2030).getHex() + ":6:true:false:1:false:beacon");
+  if (beacon?.userData.nightBase) {
+    const on = (t % 1.6) < 0.18;
+    const k = Math.max(0.12, worldUniforms.uLights.value);
+    beacon.color.copy(beacon.userData.nightBase).multiplyScalar(on ? k : 0.04);
+  }
+  const neon = cache.get("neonSign");
+  if (neon) {
+    if (!neon.userData.base) neon.userData.base = neon.color.clone();
+    const buzz = Math.sin(t * 31.7) * Math.sin(t * 7.3 + 1.1);
+    const drop = buzz > 0.93 ? 0.25 : 1;
+    neon.color.copy(neon.userData.base).multiplyScalar(drop * (0.92 + 0.08 * Math.sin(t * 13)));
   }
 }
 

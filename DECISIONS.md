@@ -53,6 +53,12 @@ Calls made on the owner's behalf during the autonomous pass. Newest at the botto
 17. **Module cache-busting unified to `?v=200`**; mismatched query strings had been loading duplicate module
     instances (e.g. two copies of worldgen/constants).
 
+18. **Animation pass (owner: "do all")**: crashes are now a rigid-body tumble with the struck car knocked away;
+    scrapes dent the body and heavy damage smokes. The crew are human-scale (≈1.75 m) jointed figures, so they
+    visibly "dive" into the car rather than fit inside it. Pedestrians stay on sidewalks and are never
+    hittable (the road is the game space). The helicopter hovers ~27 m ahead, facing you, so it stays in frame
+    at the high chase-cam angle. Traffic wheels spin via axle-merged LOD; NPC front wheels don't steer.
+
 ## Extras I added (self-initiated)
 
 - **Daily Run** — added because the owner wanted seed-driven weather; a shared daily seed makes that social.

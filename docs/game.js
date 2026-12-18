@@ -72,7 +72,7 @@ import { createParticles } from "./js/gfx/particles.js?v=200";
 import { createCrowd } from "./js/gfx/crowd.js?v=200";
 import { makeHelicopter as makeHelicopterModel } from "./js/gfx/helicopter.js?v=200";
 import { getTextures } from "./js/gfx/textures.js?v=200";
-import { pbr, updateDecals } from "./js/gfx/materials.js?v=200";
+import { pbr, updateDecals, animateCityLights } from "./js/gfx/materials.js?v=200";
 
 /** How far ahead NPCs scan for closed lanes; actual merge trigger is jittered per car. */
 const MERGE_LOOKAHEAD = 28;
@@ -4560,6 +4560,7 @@ function updateFrameFx(dt) {
   // Atmosphere / particles follow the player (menu: the parked car)
   _focus.set(player.position.x, 0, player.position.z);
   atmo.update(dt, { focus: _focus, biome: activeBiome });
+  animateCityLights(performance.now() / 1000);
   particles.update(dt, { speed: driving ? speed : 0, focus: _focus });
   crowd.update(dt, { playerZ: player.position.z, playerX: player.position.x, speed: driving ? speed : 0 });
 

@@ -24,6 +24,12 @@ hazards cleared each frame so every run renders the same kind of scene). `calls`
 The "after" builds render **~40–120× more pixels** with lit PBR, post-processing and weather, while issuing
 **~68 % fewer draw calls** than the old unlit build.
 
+### After the animation pass (crowd, crew, helicopter, crash physics)
+
+High tier, same seed: **259 draw calls / 47.9 k triangles** (was 256 / 16.2 k). The pedestrian crowd is
+5 instanced draws in total; traffic wheels spin again via axle-merged LOD (+2 draws per car instead of +6).
+The extra triangles are mostly pedestrian capsules, which modern phone GPUs absorb easily.
+
 ## Hot spots found and fixed
 
 | Hot spot | Fix | Effect |
