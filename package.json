@@ -28,6 +28,10 @@
     "textures": "node scripts/gen-nes-textures.mjs"
   },
   "devDependencies": {
-    "playwright": "1.49.0"
+    "@fontsource/orbitron": "^5.3.1",
+    "@fontsource/press-start-2p": "^5.3.1",
+    "@fontsource/rajdhani": "^5.3.1",
+    "playwright": "1.49.0",
+    "three": "^0.160.1"
   }
 }
