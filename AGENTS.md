@@ -1,6 +1,6 @@
 # Endless Chase
 
-8-bit endless-runner driving game. See `README.md` for gameplay/controls and repo layout.
+Cinematic getaway endless runner (Three.js PBR city, seeded weather, highway, chase AI). See `README.md` for gameplay/controls and repo layout.
 
 ## Cursor Cloud specific instructions
 

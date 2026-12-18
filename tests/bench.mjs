@@ -58,7 +58,7 @@ const result = await page.evaluate((secs) => new Promise((resolve) => {
         p50Ms: +times[Math.floor(times.length * 0.5)].toFixed(2),
         p95Ms: +times[Math.floor(times.length * 0.95)].toFixed(2),
         render: window.__endlessChase.getRenderInfo?.() ?? null,
-        state: (({ biome, distance }) => ({ biome, distance: Math.round(distance) }))(window.__endlessChase.getState()),
+        state: (({ biome, distance, gfx }) => ({ biome, distance: Math.round(distance), gfx }))(window.__endlessChase.getState()),
       });
     }
   }
