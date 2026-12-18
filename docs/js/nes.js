@@ -341,44 +341,56 @@ function addTurnOfferVisuals(root, layout, biome, leftLabel = "", rightLabel = "
       root.add(chev);
     }
   }
-  // Overhead-style direction board on a pole each side
-  const signTex = makeDirectionSign(leftLabel, rightLabel, biome);
-  const board = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 1.6), shared(`dirSign:${leftLabel}:${rightLabel}`, () => {
-    const m = new THREE.MeshStandardMaterial({ map: signTex, emissiveMap: signTex, emissive: 0xffffff, emissiveIntensity: 0.6, roughness: 0.5 });
-    return m;
+  // Overhead direction board — per-tile canvas so labels follow the fork picked at spawn time
+  const sign = makeDirectionSign(leftLabel, rightLabel, biome);
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 1.6), new THREE.MeshStandardMaterial({
+    map: sign.tex, emissiveMap: sign.tex, emissive: 0xffffff, emissiveIntensity: 0.6, roughness: 0.5,
   }));
+  board.name = "turnSign";
   board.rotation.y = Math.PI;
   board.position.set(0, 6.1, 4);
+  board.userData.sign = sign;
   root.add(board);
   root.add(box(half * 2 + 1, 0.25, 0.25, pbr(C.metal, { metalness: 0.7, roughness: 0.4 }), 0, 6.9, 4.1, { shadow: false }));
   for (const side of [-1, 1]) root.add(cyl(0.16, 0.18, 7, pbr(C.metal, { metalness: 0.7, roughness: 0.4 }), side * (half + 0.6), 3.5, 4.1, 8));
 }
 
-const _signCache = new Map();
-function makeDirectionSign(left, right, biome) {
-  const key = `${left}|${right}|${biome}`;
-  if (_signCache.has(key)) return _signCache.get(key);
-  const c = document.createElement("canvas");
-  c.width = 512;
-  c.height = 128;
-  const ctx = c.getContext("2d");
-  ctx.fillStyle = biome === "highway" ? "#0d5a32" : "#123a6a";
+/** Repaint a fork tile's overhead sign (called when the pooled tile is re-used). */
+export function setTurnSignLabels(seg, leftBiome, rightBiome) {
+  const board = seg.getObjectByName("turnSign");
+  if (!board) return;
+  const s = board.userData.sign;
+  paintDirectionSign(s.ctx, labelFor(leftBiome), labelFor(rightBiome), seg.userData.biome);
+  s.tex.needsUpdate = true;
+}
+
+function paintDirectionSign(ctx, left, right, biome) {
+  const hwyBoard = biome === "highway";
+  ctx.fillStyle = hwyBoard ? "#0d5a32" : "#123a6a";
   ctx.fillRect(0, 0, 512, 128);
   ctx.strokeStyle = "#f2f2f2";
   ctx.lineWidth = 5;
   ctx.strokeRect(6, 6, 500, 116);
   ctx.fillStyle = "#f2f2f2";
-  ctx.font = "bold 44px Rajdhani, Orbitron, Arial, sans-serif";
+  ctx.font = "bold 42px Rajdhani, Orbitron, Arial, sans-serif";
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
+  // Plane is yawed π to face the chase cam; canvas left lands on screen left (= swipe left)
   ctx.fillText(`← ${left || ""}`, 24, 66);
   ctx.textAlign = "right";
   ctx.fillText(`${right || ""} →`, 488, 66);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
-  _signCache.set(key, t);
-  return t;
+}
+
+function makeDirectionSign(left, right, biome) {
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 128;
+  const ctx = c.getContext("2d");
+  paintDirectionSign(ctx, left, right, biome);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return { ctx, tex };
 }
 
 /** Cross-street gap half-length (local Z) — no buildings through the junction. */

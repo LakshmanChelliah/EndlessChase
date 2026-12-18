@@ -26,17 +26,25 @@ export function hash2(a, b) {
 }
 
 /**
- * Playable turns are city ↔ suburbs (rural) only.
- * Highway is deferred until a proper on-ramp / one-way flow exists.
+ * Fork choices. City and suburbs offer a highway on-ramp on one side; the highway
+ * offers off-ramps back down. Highway unlocks after the opening stretch so new
+ * players learn the city first.
  * @param {string} from
- * @param {number} [_distance]
- * @param {() => number} [_rng]
+ * @param {number} [distance]
+ * @param {() => number} [rng]
  */
-export function pickTurnBiomes(from, _distance = 0, _rng = Math.random) {
-  if (from === "city") return { left: "rural", right: "rural" };
-  if (from === "rural") return { left: "city", right: "city" };
-  // Escape hatch if somehow on highway
-  return { left: "city", right: "city" };
+export function pickTurnBiomes(from, distance = 0, rng = Math.random) {
+  const hwyOk = distance > 250;
+  const flip = rng() < 0.5;
+  if (from === "city") {
+    const other = hwyOk ? "highway" : "rural";
+    return flip ? { left: "rural", right: other } : { left: other, right: "rural" };
+  }
+  if (from === "rural") {
+    const other = hwyOk ? "highway" : "city";
+    return flip ? { left: "city", right: other } : { left: other, right: "city" };
+  }
+  return flip ? { left: "city", right: "rural" } : { left: "rural", right: "city" };
 }
 
 /**

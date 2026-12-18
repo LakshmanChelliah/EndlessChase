@@ -250,11 +250,13 @@ export const BIOMES = {
   },
   highway: {
     id: "highway",
-    count: 2,
-    width: 10,
-    xs: [-2.0, 2.0],
-    dirs: [1, 1],
-    defaultLane: 0,
+    // 4 one-way lanes on the same lane centres as the city, so on/off-ramps never
+    // teleport the player sideways (city oncoming lanes 2/3 simply become forward lanes).
+    count: 4,
+    width: 16,
+    xs: [-6.0, -2.0, 2.0, 6.0],
+    dirs: [1, 1, 1, 1],
+    defaultLane: 1,
   },
 };
 
@@ -263,10 +265,10 @@ export const BIOMES = {
  * widening expands width with no closures.
  */
 export const TRANSITIONS = {
-  CITY_TO_HIGHWAY: { from: "city", to: "highway", taperSteps: 4, closeLaneIndices: [0, 3] },
+  CITY_TO_HIGHWAY: { from: "city", to: "highway", taperSteps: 3, closeLaneIndices: [] },
   CITY_TO_RURAL: { from: "city", to: "rural", taperSteps: 4, closeLaneIndices: [0, 3] },
   HIGHWAY_TO_CITY: { from: "highway", to: "city", taperSteps: 3, closeLaneIndices: [] },
-  HIGHWAY_TO_RURAL: { from: "highway", to: "rural", taperSteps: 3, closeLaneIndices: [] },
+  HIGHWAY_TO_RURAL: { from: "highway", to: "rural", taperSteps: 4, closeLaneIndices: [0, 3] },
   RURAL_TO_CITY: { from: "rural", to: "city", taperSteps: 3, closeLaneIndices: [] },
   RURAL_TO_HIGHWAY: { from: "rural", to: "highway", taperSteps: 3, closeLaneIndices: [] },
 };

@@ -111,7 +111,7 @@ if (set === "features" || set === "all") {
   page = await open({ seed: seeds["golden-clear"] });
   await drive(page, 800);
   await page.evaluate(() => window.__endlessChase.debugGoHighway?.());
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < 40; i++) {
     await page.evaluate(() => { window.__endlessChase.debugClearHazards?.(); window.__endlessChase.debugAdvance?.(10); });
     await page.waitForTimeout(220);
   }

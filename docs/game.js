@@ -49,7 +49,7 @@ import {
   pulseGasSignFlicker,
   makeCone, makeBarricade, applyRoadTaper, resetRoadTaper, addGasStationVisuals,
   applyMixBiomeOverlay, clearMixBiomeOverlay, applyBiomeAtmosphere, lerpBiomeAtmosphere, makeDustMote,
-  makeBankLandmark, relight, districtFor,
+  makeBankLandmark, relight, districtFor, setTurnSignLabels,
 } from "./js/nes.js?v=53";
 import { makeCrewMember, crewSeatWorld, animateCrew, makeLootBag } from "./js/crew.js?v=5";
 import {
@@ -219,6 +219,8 @@ function registerNearMiss(car) {
   applySpeedBoost(NEAR_MISS_BOOST_MUL, NEAR_MISS_BOOST_DURATION);
   triggerShake(0.14, 0.16);
   playSfx("nearMiss");
+  if (car.position) playPassBy({ pan: THREE.MathUtils.clamp((laneX - car.position.x) / 3, -1, 1), relSpeed01: Math.min(1, speed / 30), big: false });
+  addComboHit();
   return true;
 }
 
@@ -977,6 +979,7 @@ function stampSegmentDefaults(seg) {
 }
 
 function returnObstacle(o) {
+  if (o.userData.kind === "roadblockCar") { o.userData.kind = "car"; o.userData.roadblock = false; returnTrafficCar(o); return; }
   if (o.userData.kind === "barricade") barricadePool.return(o);
   else if (o.userData.kind === "dust") dustPool.return(o);
   else conePool.return(o);
@@ -1447,13 +1450,39 @@ function updateNpcLaneMerge(t, dt) {
     }
   }
 
+  // Highway: occasional signalled lane changes keep the flow alive (blinkers telegraph ~1 s)
+  if (
+    !t.userData.mergeScheduled && !t.userData.mergeActive && dir === 1 && !t.userData.curbParked &&
+    (t.userData.speed || 0) > 4 && Math.random() < dt * 0.07
+  ) {
+    const seg = getSegmentAt(t.position.z);
+    if (seg && layoutBiomeForSegment(seg) === "highway" && !seg.userData.transitionPhase) {
+      const layout = layoutForSegment(seg);
+      const usable = usableLanesForSegment(seg);
+      const cur = trafficLaneOf(t);
+      const opts = [cur - 1, cur + 1].filter((i) => usable.includes(i) && layout.dirs[i] === 1);
+      if (opts.length) {
+        scheduleMerge(t, opts[(Math.random() * opts.length) | 0], layout);
+        t.userData.mergeDelay = 0.9 + Math.random() * 0.6;
+        t.userData.voluntaryMerge = true;
+      }
+    }
+  }
+
   if (t.userData.mergeScheduled && !t.userData.mergeActive) {
     const side = (t.userData.mergeTargetX ?? t.position.x) >= t.position.x ? 1 : -1;
     setNpcBlinkers(t, side);
     t.userData.mergeDelay = Math.max(0, (t.userData.mergeDelay || 0) - dt);
     if (t.userData.mergeDelay <= 0 && zipperAllowsStart(t)) {
       const target = t.userData.mergeTargetLane;
-      if (target != null && laneWindowClear(target, t.position.z, dir, t, 3, 7)) {
+      // Fairness: never slide into the player's lane right beside / just ahead of them
+      const playerBlocks = target != null && Math.abs(laneTargetX - (t.userData.mergeTargetX ?? 0)) < 1.2 &&
+        (t.position.z - playerZ) > -4 && (t.position.z - playerZ) < 9;
+      if (playerBlocks && t.userData.voluntaryMerge) {
+        clearMergeState(t);
+        t.userData.voluntaryMerge = false;
+        setNpcBlinkers(t, 0);
+      } else if (target != null && !playerBlocks && laneWindowClear(target, t.position.z, dir, t, 3, 7)) {
         t.userData.mergeActive = true;
         t.userData.mergeLane = target;
         t.userData.mergeX = t.userData.mergeTargetX;
@@ -1543,9 +1572,11 @@ function recycleSegment(seg) {
 
 function configureGantry(seg) {
   const g = seg.userData.gantryGroup;
-  if (!g) return;
-  // ~every 5–6 segments (~100–120m), never back-to-back
-  g.visible = seg.userData.biome === "highway" && spawnIndex > 2 && spawnIndex % 6 === 0;
+  const o = seg.userData.overpassGroup;
+  const hwy = seg.userData.biome === "highway" && !seg.userData.gasStation;
+  // Gantry sign ~every 120 m; an overpass every ~200 m, never on the same tile
+  if (g) g.visible = hwy && spawnIndex > 2 && spawnIndex % 6 === 0;
+  if (o) o.visible = hwy && !seg.userData.turnOffer && spawnIndex % 10 === 3;
 }
 
 function placeSegment(seg) {
@@ -1556,6 +1587,7 @@ function placeSegment(seg) {
   seg.userData.gasResolved = false;
   if (seg.userData.lightGroup) updateLightVisual(seg);
   if (seg.userData.gantryGroup) seg.userData.gantryGroup.visible = false;
+  if (seg.userData.overpassGroup) seg.userData.overpassGroup.visible = false;
   if (seg.userData.gasStation) configureGasStationSide(seg);
   seg.visible = true;
   seg.position.set(0, 0, nextSpawnZ + SEG_LEN / 2);
@@ -1645,6 +1677,7 @@ function spawnSegment() {
     const pair = pickTurnBiomes(biome, distance, rng);
     seg.userData.turnLeftBiome = pair.left;
     seg.userData.turnRightBiome = pair.right;
+    setTurnSignLabels(seg, pair.left, pair.right);
   }
 
   placeSegment(seg);
@@ -1671,6 +1704,7 @@ function clearWorld() {
   while (activeCross.length) returnCross(activeCross.pop());
   while (activeCoins.length) coinPool.return(activeCoins.pop());
   while (activeObstacles.length) returnObstacle(activeObstacles.pop());
+  clearChase();
   pursuit = null;
   transitionQueue = [];
   transitioning = false;
@@ -2256,7 +2290,24 @@ function resumeThrottle() {
 function spawnPursuit() {
   if (pursuit) return;
   const layout = currentLayout();
-  const car = rentPolice(scene);
+  // The closest chaser makes the final lunge (no cop teleporting in from nowhere)
+  let car = null;
+  let best = Infinity;
+  let bestI = -1;
+  activeChasers.forEach((c, i) => { const d = playerZ - c.position.z; if (d > 0 && d < best) { best = d; car = c; bestI = i; } });
+  if (car) {
+    activeChasers.splice(bestI, 1);
+    car.userData.chaser = false;
+    car.userData.pursuit = true;
+    car.userData.dir = 1;
+    car.userData.speed = speed + 2;
+    activeTraffic.push(car);
+    pursuit = car;
+    bustPending = true;
+    return;
+  }
+  car = rentPolice(scene);
+  ensureLightbar(car);
   const tLane = Math.min(lane, layout.count - 1);
   car.position.set(layout.xs[tLane], 0, playerZ - 18);
   car.rotation.y = 0;
@@ -2423,8 +2474,12 @@ function spawnTrafficCar() {
   car.rotation.y = dir === -1 ? Math.PI : 0;
   // Early runs: slightly slower NPCs so gaps stay readable
   const speedScale = 0.72 + 0.28 * difficulty01(distance);
+  const onHighway = layoutBiomeForSegment(aheadSeg) === "highway";
   if (dir === -1) {
     car.userData.speed = (14 + Math.random() * 8) * speedScale;
+  } else if (onHighway) {
+    // Speed-flow: highway traffic moves fast, so passing is about weaving, not dodging statues
+    car.userData.speed = (12 + Math.random() * 7) * speedScale;
   } else {
     car.userData.speed = (6 + Math.random() * 6) * speedScale;
   }
@@ -2442,6 +2497,31 @@ function spawnTrafficCar() {
   clearMergeState(car);
   car.userData.mergeDist = MERGE_DIST_MIN + Math.random() * (MERGE_DIST_MAX - MERGE_DIST_MIN);
   car.userData.nearMissed = false;
+  activeTraffic.push(car);
+}
+
+/** Highway on-ramp merger: appears on the shoulder ahead and signals into the outer lane. */
+function spawnRampMerger() {
+  const z = playerZ + 55 + Math.random() * 20;
+  const seg = getSegmentAt(z);
+  if (!seg || layoutBiomeForSegment(seg) !== "highway" || seg.userData.transitionPhase) return spawnTrafficCar();
+  const layout = layoutForSegment(seg);
+  const side = Math.random() < 0.5 ? -1 : 1;
+  const laneIdx = side < 0 ? 0 : layout.count - 1;
+  if (!laneWindowClear(laneIdx, z, 1, null, 6, 10)) return;
+  const car = rentCivilian(scene);
+  const half = layout.width / 2;
+  car.position.set(side * (half - 0.9), 0, z); // on the merge gore, half out of the lane
+  car.rotation.y = 0;
+  Object.assign(car.userData, {
+    police: false, pursuit: false, curbParked: false, openingChase: false, gasThreat: false,
+    dir: 1, lane: laneIdx, stopped: false, nearMissed: false,
+  });
+  car.userData.speed = (13 + Math.random() * 4) * (0.72 + 0.28 * difficulty01(distance));
+  car.userData.cruiseSpeed = car.userData.speed;
+  clearMergeState(car);
+  scheduleMerge(car, laneIdx, layout);
+  car.userData.mergeDelay = 1.1;
   activeTraffic.push(car);
 }
 
@@ -3713,6 +3793,406 @@ window.addEventListener("resize", layoutCanvas);
 window.addEventListener("orientationchange", () => setTimeout(layoutCanvas, 150));
 layoutCanvas();
 
+
+// ============================================================================
+// Chase director — rubber-banding chasers, flank/ram telegraphs, roadblock waves,
+// helicopter, near-miss combos. Heat (0–100) is the single pressure value:
+// it decides how many cops are on you, how close they ride, and what they try.
+// ============================================================================
+const activeChasers = [];
+/** @type {null | {z:number, gapLane:number, gapX:number, cars:object[], warned:boolean, cleared:boolean, laneXs:number[]}} */
+let roadblock = null;
+let nextWaveAt = 520;
+/** @type {null | THREE.Group} */
+let heli = null;
+let heliTimer = 0;
+let heatHighTime = 0;
+let inSearchlight = false;
+const combo = { count: 0, timer: 0, best: 0, mult: 1 };
+const COMBO_WINDOW = 2.6;
+const runExtras = { nearMisses: 0, topSpeed: 0, roadblocksCleared: 0, rams: 0, maxCombo: 0 };
+
+// Shared strobe materials: every police light bar on screen flips together (1 update/frame)
+const strobeRed = new THREE.SpriteMaterial({ map: getTextures().glow, color: new THREE.Color(0xff1030).multiplyScalar(4), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+const strobeBlue = new THREE.SpriteMaterial({ map: getTextures().glow, color: new THREE.Color(0x1050ff).multiplyScalar(4), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+const strobePoolMat = new THREE.MeshBasicMaterial({ map: getTextures().pool, color: 0xff1030, transparent: true, opacity: 0.0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+
+function ensureLightbar(car) {
+  if (car.userData.lightbar) return;
+  const top = (car.userData.lightDims?.top ?? 1.4) + 0.05;
+  const g = new THREE.Group();
+  g.name = "lightbar";
+  const r = new THREE.Sprite(strobeRed);
+  r.position.set(-0.32, top, 0);
+  r.scale.set(1.1, 1.1, 1);
+  const b = new THREE.Sprite(strobeBlue);
+  b.position.set(0.32, top, 0);
+  b.scale.set(1.1, 1.1, 1);
+  const poolGeo = new THREE.PlaneGeometry(7, 9);
+  poolGeo.rotateX(-Math.PI / 2);
+  const pool = new THREE.Mesh(poolGeo, strobePoolMat);
+  pool.position.set(0, 0.04, 0);
+  pool.renderOrder = 2;
+  g.add(r, b, pool);
+  car.add(g);
+  car.userData.lightbar = g;
+}
+
+function updateStrobes(t) {
+  const phase = Math.floor(t * 7) % 4;
+  const redOn = phase === 0 || phase === 1;
+  strobeRed.opacity = redOn ? 1 : 0.08;
+  strobeBlue.opacity = redOn ? 0.08 : 1;
+  strobePoolMat.color.setHex(redOn ? 0xff1030 : 0x1050ff);
+  strobePoolMat.opacity = 0.16 + 0.22 * atmo.lightsOn;
+}
+
+function desiredChaserCount() {
+  if (pursuit || !running) return activeChasers.length;
+  const cap = distance < 400 ? 1 : distance < 1200 ? 2 : 3;
+  const n = heat < 30 ? 0 : heat < 55 ? 1 : heat < 80 ? 2 : 3;
+  return Math.min(cap, n);
+}
+
+function spawnChaser() {
+  const { layout, usable } = playerControlLayout();
+  const fwd = usable.filter((i) => layout.dirs[i] === 1);
+  const pool = fwd.length ? fwd : usable;
+  const li = pool[(Math.random() * pool.length) | 0] ?? layout.defaultLane;
+  let car = null;
+  // Promote the opening trailing cop if present (keeps continuity: he was already behind you)
+  const idx = activeTraffic.findIndex((t) => t.userData.openingChase);
+  if (idx >= 0) {
+    car = activeTraffic[idx];
+    activeTraffic.splice(idx, 1);
+    car.userData.openingChase = false;
+  } else {
+    car = rentPolice(scene);
+    car.position.set(layout.xs[li], 0, playerZ - 42);
+    car.rotation.y = 0;
+  }
+  ensureLightbar(car);
+  Object.assign(car.userData, {
+    police: true, pursuit: false, chaser: true, dir: 1, lane: li,
+    slot: activeChasers.length, ram: null, ramCooldown: 3 + Math.random() * 2, speed: speed,
+    laneX: car.position.x, retreat: false,
+  });
+  activeChasers.push(car);
+}
+
+function removeChaser(i) {
+  const car = activeChasers[i];
+  activeChasers.splice(i, 1);
+  car.userData.chaser = false;
+  returnTrafficCar(car);
+  activeChasers.forEach((c, k) => { c.userData.slot = k; });
+}
+
+function laneBlockedForCop(x, z, ahead = 9) {
+  for (const o of activeTraffic) {
+    if (o.userData.police) continue;
+    if (Math.abs(o.position.x - x) > 1.6) continue;
+    const dz = o.position.z - z;
+    if (dz > -2 && dz < ahead) return true;
+  }
+  return false;
+}
+
+function updateChasers(dt) {
+  const want = desiredChaserCount();
+  if (activeChasers.length < want && !gasVisit) spawnChaser();
+  const heat01 = heat / 100;
+  const { layout, usable } = playerControlLayout();
+  const playerLane = commandedLaneIndex(layout);
+  for (let i = activeChasers.length - 1; i >= 0; i--) {
+    const c = activeChasers[i];
+    const u = c.userData;
+    if (u.pursuit) continue; // the bust car is driven by the pursuit block
+    u.retreat = i >= want;
+    if (gasVisit) {
+      c.position.z = Math.min(c.position.z, playerZ - 12 - i * 4);
+      continue;
+    }
+    // Slot targets: lead cop rides your bumper-lane, the others flank in adjacent lanes
+    let targetLane = playerLane;
+    let gap = THREE.MathUtils.lerp(30, 7.5, heat01) + u.slot * 4;
+    if (u.slot > 0) {
+      const side = u.slot % 2 === 1 ? -1 : 1;
+      let cand = playerLane + side;
+      if (!usable.includes(cand)) cand = playerLane - side;
+      if (usable.includes(cand)) targetLane = cand;
+      gap = THREE.MathUtils.lerp(24, 2.5, heat01) + (u.slot - 1) * 3;
+    }
+    if (u.retreat) gap = 70;
+    const tx = layout.xs[Math.max(0, Math.min(layout.count - 1, targetLane))];
+    // Avoid rear-ending civilians: hop to a clear adjacent lane
+    let laneX = tx;
+    if (laneBlockedForCop(laneX, c.position.z)) {
+      for (const alt of [targetLane - 1, targetLane + 1]) {
+        if (alt < 0 || alt >= layout.count) continue;
+        if (!laneBlockedForCop(layout.xs[alt], c.position.z)) { laneX = layout.xs[alt]; break; }
+      }
+    }
+    // Ram telegraph → strike → recover
+    u.ramCooldown -= dt;
+    const alongside = Math.abs(c.position.z - playerZ) < 3.2 && Math.abs(c.position.x - laneX) < 0.5 && Math.abs(laneX - player.position.x) > 2.5 && Math.abs(laneX - player.position.x) < 4.6;
+    if (!u.ram && heat > 68 && u.slot > 0 && alongside && u.ramCooldown <= 0 && distance > 350) {
+      u.ram = { phase: "tell", t: 0.95, fromX: c.position.x };
+      playSfx("roadblockWarn");
+    }
+    if (u.ram) {
+      u.ram.t -= dt;
+      if (u.ram.phase === "tell") {
+        // Wobble toward the player = readable intent
+        c.position.x = u.ram.fromX + Math.sin((0.95 - u.ram.t) * 22) * 0.12;
+        if (u.ram.t <= 0) { u.ram.phase = "strike"; u.ram.t = 0.42; u.ram.toX = player.position.x; }
+      } else if (u.ram.phase === "strike") {
+        c.position.x = THREE.MathUtils.damp(c.position.x, u.ram.toX, 9, dt);
+        if (Math.abs(c.position.z - playerZ) < 2.4 && Math.abs(c.position.x - player.position.x) < 1.45) {
+          runExtras.rams++;
+          crash();
+          return;
+        }
+        if (u.ram.t <= 0) { u.ram.phase = "recover"; u.ram.t = 0.6; }
+      } else {
+        c.position.x = THREE.MathUtils.damp(c.position.x, laneX, 4, dt);
+        if (u.ram.t <= 0) { u.ram = null; u.ramCooldown = 3.5 + Math.random() * 2.5; registerDodge(c); }
+      }
+    } else {
+      c.position.x = THREE.MathUtils.damp(c.position.x, laneX, 2.6, dt);
+    }
+    // Rubber band toward the slot (fast catch-up from far, gentle near)
+    const targetZ = playerZ - gap;
+    // Way off-screen behind (e.g. after a ramp teleport)? Re-enter just outside the view.
+    if (!u.retreat && targetZ - c.position.z > 70) c.position.z = playerZ - 48;
+    const err = targetZ - c.position.z;
+    const sp = speed + THREE.MathUtils.clamp(err * 1.4, -10, 14);
+    u.speed = THREE.MathUtils.damp(u.speed, Math.max(0, sp), 3, dt);
+    c.position.z += u.speed * dt;
+    // Never overlap the player from behind outside an actual ram
+    if (!u.ram && Math.abs(c.position.x - player.position.x) < 1.6) c.position.z = Math.min(c.position.z, playerZ - 3.2);
+    c.rotation.y = THREE.MathUtils.clamp((laneX - c.position.x) * 0.08, -0.25, 0.25);
+    if (u.retreat && c.position.z < playerZ - 55) removeChaser(i);
+  }
+}
+
+/** Dodged a ram: small reward + heat relief. */
+function registerDodge(cop) {
+  if (!running || !alive) return;
+  heat = Math.max(0, heat - 6);
+  playSfx("whoosh", { pan: cop.position.x > player.position.x ? -0.6 : 0.6 });
+  showHudToast("DODGED!", "milestone");
+}
+
+// ---------------- roadblocks ----------------
+function spawnRoadblock() {
+  const z = playerZ + 150;
+  const seg = getSegmentAt(z);
+  if (!seg || seg.userData.intersection || seg.userData.transitionPhase || seg.userData.turnOffer || seg.userData.gasStation || transitioning) return false;
+  const layout = layoutForSegment(seg);
+  const usable = usableLanesForSegment(seg);
+  if (usable.length < 2) return false;
+  const gapLane = usable[(Math.random() * usable.length) | 0];
+  const cars = [];
+  for (const li of usable) {
+    if (li === gapLane) continue;
+    const x = layout.xs[li];
+    const cop = rentPolice(scene);
+    ensureLightbar(cop);
+    cop.position.set(x, 0, z);
+    cop.rotation.y = (li % 2 ? 1 : -1) * 1.1;
+    cop.userData.kind = "roadblockCar";
+    cop.userData.hitHalfX = 1.5;
+    cop.userData.hitHalfZ = 1.3;
+    cop.userData.roadblock = true;
+    activeObstacles.push(cop);
+    cars.push(cop);
+    const bar = barricadePool.rent();
+    bar.position.set(x, 0, z - 3.2);
+    bar.rotation.y = 0;
+    activeObstacles.push(bar);
+  }
+  // Clear civilian traffic out of the gap so the escape route is honest
+  for (let i = activeTraffic.length - 1; i >= 0; i--) {
+    const t = activeTraffic[i];
+    if (t.userData.police) continue;
+    if (t.position.z > z - 40 && t.position.z < z + 12) {
+      activeTraffic.splice(i, 1);
+      returnTrafficCar(t);
+    }
+  }
+  roadblock = { z, gapLane, gapX: layout.xs[gapLane], cars, warned: false, cleared: false };
+  return true;
+}
+
+function updateRoadblocks() {
+  const waveEvery = THREE.MathUtils.lerp(620, 340, difficulty01(distance));
+  if (!roadblock && distance > nextWaveAt && heat > 40 && !gasVisit) {
+    if (spawnRoadblock()) {
+      nextWaveAt = distance + waveEvery;
+      playSfx("roadblockWarn");
+      showHudToast("ROADBLOCK AHEAD", "info");
+    } else nextWaveAt = distance + 40;
+  } else if (!roadblock && distance > nextWaveAt + 400) {
+    nextWaveAt = distance + waveEvery * 0.5;
+  }
+  if (roadblock && !roadblock.cleared && playerZ > roadblock.z + 2) {
+    roadblock.cleared = true;
+    runExtras.roadblocksCleared++;
+    heat = Math.max(0, heat - 15);
+    runCoins += 10;
+    save.coins += 10;
+    writeSave(save);
+    playSfx("powerup");
+    musicStinger("milestone");
+    showHudToast("ROADBLOCK BUSTED  +$10", "milestone");
+  }
+  if (roadblock && playerZ > roadblock.z + 30) roadblock = null;
+}
+
+// ---------------- helicopter ----------------
+function makeHelicopter() {
+  const g = new THREE.Group();
+  g.name = "helicopter";
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.9, 2.2, 6, 12), pbr(0x1c2230, { roughness: 0.35, metalness: 0.6 }));
+  body.rotation.x = Math.PI / 2;
+  const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.25, 3.4, 8), pbr(0x1c2230, { roughness: 0.4, metalness: 0.6 }));
+  boom.rotation.x = Math.PI / 2;
+  boom.position.set(0, 0.25, -2.6);
+  const rotor = new THREE.Mesh(new THREE.CircleGeometry(3.4, 24), new THREE.MeshBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
+  rotor.rotation.x = -Math.PI / 2;
+  rotor.position.y = 1.15;
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.04, 0.22), pbr(0x0a0a0a));
+  blade.position.y = 1.18;
+  blade.name = "blade";
+  const nav = new THREE.Sprite(strobeRed);
+  nav.position.set(0, -0.6, 1.2);
+  nav.scale.set(1.4, 1.4, 1);
+  const beamGeo = new THREE.ConeGeometry(2.4, 16, 20, 1, true);
+  beamGeo.translate(0, -8, 0);
+  const beam = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ map: getTextures().beam, color: 0xdfe8ff, transparent: true, opacity: 0.12, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false }));
+  beam.name = "beam";
+  const spotGeo = new THREE.PlaneGeometry(6, 6);
+  spotGeo.rotateX(-Math.PI / 2);
+  const spot = new THREE.Mesh(spotGeo, new THREE.MeshBasicMaterial({ map: getTextures().pool, color: 0xe8f0ff, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+  spot.name = "spot";
+  spot.renderOrder = 2;
+  g.add(body, boom, rotor, blade, nav, beam);
+  g.userData.spot = spot;
+  scene.add(spot);
+  return g;
+}
+
+function updateHelicopter(dt, nowSec) {
+  heatHighTime = heat >= 80 && running ? heatHighTime + dt : Math.max(0, heatHighTime - dt * 0.5);
+  const want = running && alive && (heatHighTime > 4 || (heli && heat > 50));
+  if (want && !heli) {
+    heli = makeHelicopter();
+    heli.position.set(player.position.x + 10, 24, playerZ + 40);
+    scene.add(heli);
+    heliTimer = 0;
+    playSfx("helicopter");
+    showHudToast("AIR SUPPORT INBOUND", "info");
+  }
+  if (!heli) { inSearchlight = false; return; }
+  heliTimer += dt;
+  const leaving = !want;
+  const tx = leaving ? player.position.x + 40 : player.position.x + Math.sin(nowSec * 0.4) * 4;
+  const tz = leaving ? playerZ + 60 : playerZ + 9;
+  heli.position.x = THREE.MathUtils.damp(heli.position.x, tx, leaving ? 0.8 : 1.2, dt);
+  heli.position.z = THREE.MathUtils.damp(heli.position.z, tz, leaving ? 0.6 : 1.4, dt);
+  heli.position.y = THREE.MathUtils.damp(heli.position.y, leaving ? 30 : 15 + Math.sin(nowSec * 0.8) * 0.6, 1, dt);
+  heli.rotation.z = THREE.MathUtils.clamp((tx - heli.position.x) * -0.03, -0.25, 0.25);
+  heli.rotation.x = 0.12;
+  const blade = heli.getObjectByName("blade");
+  if (blade) blade.rotation.y += dt * 40;
+  // Searchlight lags behind the player — juking left/right shakes it off
+  const spot = heli.userData.spot;
+  const lagX = player.position.x + Math.sin(nowSec * 1.3) * 1.2;
+  spot.position.x = THREE.MathUtils.damp(spot.position.x || lagX, lagX, 1.6, dt);
+  spot.position.z = THREE.MathUtils.damp(spot.position.z || playerZ, playerZ + 1, 3.5, dt);
+  spot.position.y = 0.05;
+  const beam = heli.getObjectByName("beam");
+  if (beam) {
+    const d = new THREE.Vector3(spot.position.x - heli.position.x, -heli.position.y, spot.position.z - heli.position.z);
+    beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), d.clone().normalize());
+    beam.scale.set(1, d.length() / 16, 1);
+    beam.quaternion.premultiply(heli.quaternion.clone().invert());
+  }
+  inSearchlight = !leaving && Math.abs(spot.position.x - player.position.x) < 2.2 && Math.abs(spot.position.z - playerZ) < 2.6;
+  if (leaving && heli.position.z > playerZ + 55) {
+    stopSfx("helicopter");
+    scene.remove(heli);
+    scene.remove(spot);
+    heli = null;
+  }
+}
+
+function clearChase() {
+  while (activeChasers.length) removeChaser(activeChasers.length - 1);
+  roadblock = null;
+  nextWaveAt = 520;
+  if (heli) {
+    scene.remove(heli);
+    scene.remove(heli.userData.spot);
+    heli = null;
+    stopSfx("helicopter");
+  }
+  heatHighTime = 0;
+  inSearchlight = false;
+  combo.count = 0; combo.timer = 0; combo.best = 0; combo.mult = 1;
+  Object.assign(runExtras, { nearMisses: 0, topSpeed: 0, roadblocksCleared: 0, rams: 0, maxCombo: 0 });
+}
+
+// ---------------- combo ----------------
+function addComboHit() {
+  combo.count = combo.timer > 0 ? combo.count + 1 : 1;
+  combo.timer = COMBO_WINDOW;
+  combo.mult = Math.min(4, 1 + Math.floor(combo.count / 2) * 0.5);
+  combo.best = Math.max(combo.best, combo.count);
+  runExtras.maxCombo = Math.max(runExtras.maxCombo, combo.count);
+  runExtras.nearMisses++;
+  heat = Math.max(0, heat - 3);
+  if (combo.count >= 2) playSfx("combo", { level: combo.count });
+}
+
+function updateCombo(dt) {
+  if (combo.timer <= 0) return;
+  combo.timer -= dt;
+  if (combo.timer <= 0) {
+    if (combo.count >= 3) {
+      const bonus = Math.floor(Math.pow(combo.count, 1.3));
+      runCoins += bonus;
+      save.coins += bonus;
+      writeSave(save);
+      showHudToast(`${combo.count}× COMBO  +$${bonus}`, "milestone");
+      playSfx("coin");
+    }
+    combo.count = 0;
+    combo.mult = 1;
+  }
+}
+
+/** Minimum heat for this far into a run — ramps 0 → 62 so chasers show up mid-run. */
+function heatFloor() {
+  const d = difficulty01(distance);
+  return d < 0.08 ? 0 : 12 + 50 * d;
+}
+
+/** Per-frame chase update (driving only). */
+function updateChaseDirector(dt, nowSec) {
+  updateStrobes(nowSec);
+  if (!(running && alive)) return;
+  updateChasers(dt);
+  updateRoadblocks();
+  updateHelicopter(dt, nowSec);
+  updateCombo(dt);
+  runExtras.topSpeed = Math.max(runExtras.topSpeed, Math.round(speed * 4));
+}
+
+/** Toast shim — routed to the HUD module once it is wired. */
+let showHudToast = (text) => { if (hudLight) { hudLight.textContent = text; hudLight.style.color = "#ffd75a"; hudLight.classList.remove("hidden"); setTimeout(() => hudLight.classList.add("hidden"), 1300); } };
+
 // ---------- Per-frame presentation (gfx / audio / vehicle feel) ----------
 const frameFx = { speed01: 0, boost: false, heat01: 0, flash: 0 };
 let prevSpeedForAccel = 0;
@@ -3784,6 +4264,7 @@ function updateFrameFx(dt) {
     lateral: driving ? -laneVel * (0.6 + speed / top) : 0,
     rough: activeBiome === "rural" ? 0.008 : 0.004,
   });
+  for (const c of activeChasers) animateVehicle(c, { dt, speed: c.userData.speed || 0, steer: 0, accel: 0, lateral: 0 });
   for (const t of activeTraffic) {
     animateVehicle(t, { dt, speed: t.userData.speed || 0, steer: t.userData.mergeActive ? 0.25 * Math.sign((t.userData.mergeX ?? t.position.x) - t.position.x) : 0, accel: 0, lateral: 0 });
   }
@@ -3904,8 +4385,11 @@ function tick(now) {
       }
     } else {
       slowTimer = 0;
-      heat = Math.max(0, heat - HEAT_DECAY * dt);
+      // Fast driving shakes the heat; the helicopter searchlight pins it
+      heat = Math.max(0, heat - HEAT_DECAY * (inSearchlight ? 0.25 : 1) * (activeBiome === "highway" ? 1.25 : 1) * dt);
     }
+    // Escalating baseline pressure: the city never fully forgets you (difficulty curve)
+    heat = Math.max(heat, heatFloor());
     if (heat >= 100 && !bustPending) spawnPursuit();
     updateHeatUI();
     if (heat >= 85 && Math.random() < 0.22) triggerShake(0.04, 0.06);
@@ -4102,8 +4586,10 @@ function tick(now) {
 
     trafficTimer -= dt;
     if (trafficTimer <= 0) {
-      trafficTimer = trafficSpawnInterval(distance);
-      spawnTrafficCar();
+      const hwy = activeBiome === "highway";
+      trafficTimer = trafficSpawnInterval(distance) * (hwy ? 0.72 : 1);
+      if (hwy && Math.random() < 0.18) spawnRampMerger();
+      else spawnTrafficCar();
     }
 
     for (let i = activeTraffic.length - 1; i >= 0; i--) {
@@ -4319,6 +4805,8 @@ function tick(now) {
       }
     }
 
+    if (!gasVisit) updateChaseDirector(dt, now / 1000);
+    else updateStrobes(now / 1000);
     hudDistance.textContent = `${Math.floor(distance)} m`;
     hudCoins.textContent = `$${save.coins}`;
     const distFloor = Math.floor(distance);
@@ -4524,6 +5012,16 @@ window.__endlessChase = {
       atmosT: s.userData.atmosT ?? null,
       z: +s.position.z.toFixed(1),
     })),
+  /** QA: force heat (0–100) and inspect the chase director. */
+  debugSetHeat: (v) => { heat = Math.max(0, Math.min(100, +v || 0)); return heat; },
+  debugChase: () => ({
+    chasers: activeChasers.map((c) => ({ x: +c.position.x.toFixed(1), dz: +(c.position.z - playerZ).toFixed(1), slot: c.userData.slot, ram: c.userData.ram?.phase || null })),
+    roadblock: roadblock ? { dz: +(roadblock.z - playerZ).toFixed(1), gapLane: roadblock.gapLane, cars: roadblock.cars.length } : null,
+    heli: !!heli, inSearchlight, combo: { ...combo }, nextWaveAt, extras: { ...runExtras }, heat,
+  }),
+  debugSpawnRoadblock: () => spawnRoadblock(),
+  /** QA: take the next on-ramp immediately. */
+  debugGoHighway: () => { beginBiomeTransition("highway"); return { transitioning, to: transitionTo }; },
   /** Snap player into a usable lane center (QA / playtest). */
   debugSetLane: (laneIndex) => {
     const { layout, usable } = playerControlLayout();
