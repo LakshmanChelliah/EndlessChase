@@ -39,7 +39,7 @@ import {
   TRACK_KEYS, ensureMissions, resetMissionProgress, applyRunStats, trackSnapshot, closestTrack,
 } from "./js/missions.js?v=1";
 import { BUYABLE_CARS, getCar, pickDistinctMenuDecoIds, previewUrl } from "./js/cars.js?v=26";
-import { preloadVehicles, createVehicle, replacePlayerVehicle } from "./js/vehicle.js?v=27";
+import { preloadVehicles, createVehicle, replacePlayerVehicle, animateVehicle } from "./js/vehicle.js?v=28";
 import {
   rentCivilian, returnTrafficCar, rentPolice, rentCross, returnCross,
 } from "./js/carPool.js?v=30";
@@ -49,8 +49,8 @@ import {
   pulseGasSignFlicker,
   makeCone, makeBarricade, applyRoadTaper, resetRoadTaper, addGasStationVisuals,
   applyMixBiomeOverlay, clearMixBiomeOverlay, applyBiomeAtmosphere, lerpBiomeAtmosphere, makeDustMote,
-  makeBankLandmark,
-} from "./js/nes.js?v=52";
+  makeBankLandmark, relight, districtFor,
+} from "./js/nes.js?v=53";
 import { makeCrewMember, crewSeatWorld, animateCrew, makeLootBag } from "./js/crew.js?v=5";
 import {
   mulberry32, hash2, pickTurnBiomes, decideSegment, buildTransitionPlan,
@@ -59,11 +59,21 @@ import {
 import {
   unlockSirenAudio, resumeSirenAudio, startSiren, stopSiren, setSirenVolume,
   sirenLevelFromProximity, getSirenDebug,
-} from "./js/siren.js?v=9";
-import { playSfx, stopSfx, stopAllSfx } from "./js/sfx.js?v=2";
+  playSfx, stopSfx, stopAllSfx,
+  startEngine, stopEngine, setEngineState, startMusic, stopMusic, setMusicIntensity, setMusicSeed,
+  musicStinger, setAmbience, stopAmbience, thunder, setSkid, playPassBy, setSirenSpatial, audioTick, duck,
+} from "./js/audio/index.js?v=1";
+import { getSettings, onSettingsChange, actionForKey } from "./js/settings.js";
+import { createGfx } from "./js/gfx/renderer.js?v=1";
+import { createAtmosphere, rollConditions } from "./js/gfx/atmosphere.js?v=1";
+import { createParticles } from "./js/gfx/particles.js?v=1";
+import { getTextures } from "./js/gfx/textures.js?v=1";
+import { pbr, updateDecals } from "./js/gfx/materials.js?v=1";
 
 /** How far ahead NPCs scan for closed lanes; actual merge trigger is jittered per car. */
 const MERGE_LOOKAHEAD = 28;
+/** Highway speed state: higher limiter while on the highway biome. */
+const HIGHWAY_SPEED_MUL = 1.22;
 const MERGE_DIST_MIN = 18;
 const MERGE_DIST_MAX = 26;
 const MERGE_DELAY_MIN = 0.4;
@@ -190,6 +200,9 @@ let goRetryTimer = 0;
 let shakeAmp = 0;
 let shakeTime = 0;
 let camFovTarget = 72;
+/** Vertical FOV that keeps the original horizontal framing at the current aspect. */
+let baseFov = 72;
+const FOV_REF_ASPECT = 160 / 256;
 let exhaustFlicker = null;
 let prevBoostActive = false;
 
@@ -252,10 +265,10 @@ function applyCameraShake(dt) {
 
 function ensureExhaustFlicker() {
   if (exhaustFlicker || !player) return;
-  exhaustFlicker = new THREE.Mesh(
-    new THREE.BoxGeometry(0.18, 0.18, 0.18),
-    new THREE.MeshBasicMaterial({ color: NES.orange })
-  );
+  exhaustFlicker = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: getTextures().glow, color: NES.orange, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  }));
+  exhaustFlicker.scale.set(0.35, 0.35, 1);
   exhaustFlicker.position.set(0, 0.35, -1.55);
   exhaustFlicker.name = "exhaustFlicker";
   player.add(exhaustFlicker);
@@ -588,31 +601,78 @@ function refreshUpgradesUI() {
 }
 
 // ---------- Renderer ----------
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
-renderer.setPixelRatio(1);
-renderer.setSize(NES_W, NES_H, false);
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.setClearColor(NES.navy);
+const gfx = createGfx(canvas);
+const renderer = gfx.renderer;
+// Fonts must be ready before canvas textures (storefront signs, gantries) are painted
+try { await Promise.race([document.fonts?.ready, new Promise((r) => setTimeout(r, 1500))]); } catch (_) { /* ignore */ }
+getTextures({ anisotropy: gfx.profile.anisotropy });
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(NES.navy);
-scene.fog = new THREE.Fog(NES.navy, 35, 95);
-const camera = new THREE.PerspectiveCamera(72, 160 / 256, 0.1, 200);
+const camera = new THREE.PerspectiveCamera(72, 9 / 16, 0.1, 400);
 scene.add(camera);
 
 const tex = createTextures();
-const sky = addSky(camera);
+const atmo = createAtmosphere({ scene, camera, gfx });
+const sky = atmo.sky;
+const particles = createParticles(scene, camera, getTextures());
+particles.setBudget(gfx.profile);
+gfx.onTierChange((p) => particles.setBudget(p));
+atmo.onThunder = (dist) => {
+  thunder(dist);
+  if (dist < 0.3) playSfx("thunderClose");
+};
 
-// Permanent berm under the road so the navy void never reads as bare ground
+// Permanent ground under the road so the void never reads as bare
 const worldGround = new THREE.Mesh(
-  new THREE.PlaneGeometry(90, 500),
-  new THREE.MeshBasicMaterial({ color: NES.forest })
+  new THREE.PlaneGeometry(220, 520),
+  pbr(0x1c1e20, { roughness: 0.95, key: "worldGround" })
 );
 worldGround.rotation.x = -Math.PI / 2;
-worldGround.position.set(0, -0.04, 80);
-worldGround.renderOrder = -2;
+worldGround.position.set(0, -0.05, 80);
+worldGround.receiveShadow = true;
 scene.add(worldGround);
-applyBiomeAtmosphere(scene, sky, worldGround, "city", renderer);
+
+/** Run conditions (time of day × weather) rolled from a seed. */
+let runConditions = null;
+let nextConditionsSeed = (Date.now() ^ 0x9e3779b9) >>> 0;
+let dailyRun = false;
+let fromGameOverKeepConditions = false;
+
+function dailySeed() {
+  const d = new Date();
+  return ((d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate()) * 2654435761) >>> 0;
+}
+
+/** Apply a conditions seed to sky, lights, weather particles and ambience. */
+function applyConditions(seed) {
+  runConditions = rollConditions(seed >>> 0);
+  atmo.setConditions(runConditions);
+  particles.setWeather({
+    rain: atmo.rain,
+    snow: atmo.snow,
+    wind: runConditions.weather === "storm" ? 0.8 : runConditions.weather === "snow" ? 0.25 : 0.1,
+  });
+  particles.setRainColor(atmo.lightsOn > 0.5 ? 0x9fb6d0 : 0xc8d4e0, atmo.lightsOn > 0.5 ? 0.9 : 0.55);
+  setAmbience({ weather: runConditions.weather, timeOfDay: runConditions.timeOfDay, intensity01: runConditions.intensity ?? 1 });
+  setMusicSeed(seed >>> 0);
+  updatePlayerHeadlight();
+  return runConditions;
+}
+
+/** Real spotlight for the player's headlights on High/Ultra; beams-only on lower tiers. */
+let playerSpot = null;
+function updatePlayerHeadlight() {
+  const want = gfx.profile.headlightSpots > 0 && atmo.lightsOn > 0.25;
+  if (want && !playerSpot) {
+    playerSpot = new THREE.SpotLight(0xfff1dc, 60, 38, 0.52, 0.55, 1.6);
+    playerSpot.castShadow = false;
+    playerSpot.position.set(0, 1.0, 1.6);
+    playerSpot.target.position.set(0, 0, 14);
+    scene.add(playerSpot, playerSpot.target);
+  }
+  if (playerSpot) playerSpot.visible = want;
+}
+gfx.onTierChange(() => updatePlayerHeadlight());
 
 // ---------- Menu / intro camera ----------
 /** City curb sits at ±8.2; park fully on the left sidewalk just outside it. */
@@ -820,8 +880,10 @@ function syncPlayerCar() {
   ensureExhaustFlicker();
 }
 
-function segFactory(biome, kind) {
-  const opts = { distance };
+let segBuildCounter = 0;
+function segFactory(biome, kind, district = "midtown") {
+  segBuildCounter++;
+  const opts = { distance, seed: (segBuildCounter * 2654435761 + 12345) >>> 0, district, shadows: gfx.profile.shadows };
   if (kind === "I") opts.intersection = true;
   if (kind === "T") opts.turnOffer = true;
   if (kind === "R") opts.onRamp = true;
@@ -832,7 +894,11 @@ function segFactory(biome, kind) {
 }
 
 const segmentPool = {
-  city: new Pool(() => segFactory("city", ""), 4),
+  city: new Pool(() => segFactory("city", "", "midtown"), 4),
+  "city@downtown": new Pool(() => segFactory("city", "", "downtown"), 0),
+  "city@midtown": null,
+  "city@industrial": new Pool(() => segFactory("city", "", "industrial"), 0),
+  "city@waterfront": new Pool(() => segFactory("city", "", "waterfront"), 0),
   cityI: new Pool(() => segFactory("city", "I"), 2),
   cityT: new Pool(() => segFactory("city", "T"), 1),
   cityR: new Pool(() => segFactory("city", "R"), 1),
@@ -849,7 +915,15 @@ const segmentPool = {
   highwayG: new Pool(() => segFactory("highway", "G"), 1),
 };
 
-const coinPool = new Pool(() => { const c = makeCoin(tex); scene.add(c); return c; }, 10);
+segmentPool["city@midtown"] = segmentPool.city;
+
+/** Pool key for a plain/special tile, routing plain city tiles to their district pool. */
+function segPoolKey(biome, kind, district) {
+  if (biome === "city" && !kind && district) return `city@${district}`;
+  return poolKey(biome, kind);
+}
+
+const coinPool = new Pool(() => { const c = makeCoin(); scene.add(c); return c; }, 10);
 const conePool = new Pool(() => { const o = makeCone(); scene.add(o); return o; }, 24);
 const barricadePool = new Pool(() => { const o = makeBarricade(); scene.add(o); return o; }, 12);
 const dustPool = new Pool(() => { const o = makeDustMote(); scene.add(o); return o; }, 16);
@@ -1462,6 +1536,7 @@ function recycleSegment(seg) {
   else if (seg.userData.onRamp) key = poolKey(b, "R");
   else if (seg.userData.intersection) key = poolKey(b, "I");
   else if (seg.userData.gasStation) key = poolKey(b, "G");
+  else if (b === "city" && seg.userData.district) key = `city@${seg.userData.district}`;
   if (!segmentPool[key]) key = b;
   segmentPool[key].return(seg);
 }
@@ -1562,8 +1637,8 @@ function spawnSegment() {
   // Keep stations away from turns/lights
   if ((kind === "T" || kind === "I") && gasCooldown < 3) gasCooldown = 3;
 
-  const key = poolKey(biome, kind);
-  const seg = segmentPool[key].rent();
+  const key = segPoolKey(biome, kind, districtFor(spawnIndex, worldSeed));
+  const seg = (segmentPool[key] || segmentPool[poolKey(biome, kind)]).rent();
   stampSegmentDefaults(seg);
 
   if (seg.userData.turnOffer) {
@@ -2383,6 +2458,9 @@ function endRun(reason) {
   stopSiren();
   sirenSmoothVol = 0;
   setSpeedlines(false);
+  stopDrivingAudio({ stinger: reason === "bust" ? "bust" : "wreck" });
+  gfx.flash(reason === "bust" ? 0.5 : 0.8, reason === "bust" ? 0x6a8cff : 0xffd0b0);
+  particles.sparks(player.position.x, 0.6, player.position.z + 1.5, 18, 0);
   if (reason === "bust") {
     playSfx("arrested");
     triggerFlash("bust");
@@ -2452,6 +2530,12 @@ function applyMenuCamera() {
 /** Attract / title street: bank curb + player parked for the getaway. */
 function setupMenuScene() {
   clearWorld();
+  particles.clear();
+  stopDrivingAudio();
+  // Preview the next run's conditions on the title street (daily run keeps its fixed seed)
+  if (!fromGameOverKeepConditions) nextConditionsSeed = dailyRun ? dailySeed() : ((Math.random() * 0xffffffff) >>> 0);
+  fromGameOverKeepConditions = false;
+  applyConditions(window.__EC_FORCE_SEED ?? nextConditionsSeed);
   stopAllSfx();
   stopSiren();
   sirenOpeningT = 0;
@@ -2569,6 +2653,7 @@ function bankDoorWorld() {
 }
 
 function spawnMenuCrewAtDoor() {
+  // (crew meshes are relit to PBR after creation below)
   for (const c of menuCrew) scene.remove(c);
   menuCrew = [];
   const door = bankDoorWorld();
@@ -2582,6 +2667,7 @@ function spawnMenuCrewAtDoor() {
     crew.position.set(door.x + 0.55 + 0.22 * i, 0, door.z - 0.1 + 0.55 * i);
     crew.rotation.y = -0.55 + i * 0.2;
     crew.visible = true;
+    relight(crew);
     scene.add(crew);
     menuCrew.push(crew);
   }
@@ -2591,7 +2677,7 @@ function spawnMenuLoot() {
   for (const b of menuLoot) scene.remove(b);
   menuLoot = [];
   const door = bankDoorWorld();
-  const bag = makeLootBag(NES.yellow);
+  const bag = relight(makeLootBag(NES.yellow));
   bag.position.set(door.x + 1.1, 0, door.z + 0.85);
   bag.rotation.y = 0.4;
   scene.add(bag);
@@ -2605,7 +2691,8 @@ function ensureMenuHeadlights() {
   }
   menuHeadlights = [];
   if (!player) return;
-  for (const x of [-0.45, 0.45]) {
+  // Cars carry real emissive lamps + halos now; legacy NES headlight boxes are retired.
+  for (const x of []) {
     const lamp = new THREE.Mesh(
       new THREE.BoxGeometry(0.22, 0.14, 0.12),
       new THREE.MeshBasicMaterial({ color: NES.yellow })
@@ -2785,6 +2872,9 @@ function startRun(opts = {}) {
 
   if (instant) {
     clearWorld();
+    particles.clear();
+    if (!dailyRun) nextConditionsSeed = (Math.random() * 0xffffffff) >>> 0;
+    applyConditions(window.__EC_FORCE_SEED ?? (dailyRun ? dailySeed() : nextConditionsSeed));
     resetRunState();
     syncPlayerCar();
     for (let i = 0; i < 10; i++) spawnSegment();
@@ -2802,7 +2892,7 @@ function startRun(opts = {}) {
     setSpeedlines(false);
     shakeAmp = 0;
     shakeTime = 0;
-    camFovTarget = 72;
+    camFovTarget = baseFov;
     ensureExhaustFlicker();
     updateHeatUI();
     updateGasUI();
@@ -2910,7 +3000,7 @@ function prepareRunFromMenu() {
   setSpeedlines(false);
   shakeAmp = 0;
   shakeTime = 0;
-  camFovTarget = 72;
+  camFovTarget = baseFov;
   if (hudTurn) hudTurn.classList.add("hidden");
   hideStationFloat();
   hideGasHint();
@@ -3588,40 +3678,181 @@ if (btnCarAction) {
 }
 
 function layoutCanvas() {
-  // Always render as portrait (9:16). If the phone is landscape, letterbox
-  // the portrait stage inside the landscape window.
+  // Portrait (9:16-ish) stage. Phones fill the screen; landscape windows letterbox the stage.
   const vw = Math.max(1, window.innerWidth);
   const vh = Math.max(1, window.innerHeight);
   const isPortrait = vh >= vw;
-
-  // Fixed NES portrait buffer — wider FOV so outer lanes stay on-screen
-  const iw = 160;
-  const ih = 256;
-  renderer.setSize(iw, ih, false);
-  camera.aspect = iw / ih;
-  camera.fov = 72;
-  camera.updateProjectionMatrix();
-
-  // Size the canvas as a portrait stage that covers the short side
   const stage = document.getElementById("game-stage") || canvas;
+  let cssW;
+  let cssH;
   if (isPortrait) {
     stage.style.width = "100%";
     stage.style.height = "100%";
     stage.style.maxWidth = "none";
     stage.style.maxHeight = "none";
+    cssW = vw;
+    cssH = vh;
   } else {
-    // Fit portrait 9:16 into landscape viewport
-    const fitH = vh;
-    const fitW = Math.round(fitH * (9 / 16));
-    stage.style.width = `${fitW}px`;
-    stage.style.height = `${fitH}px`;
+    cssH = vh;
+    cssW = Math.round(cssH * (9 / 16));
+    stage.style.width = `${cssW}px`;
+    stage.style.height = `${cssH}px`;
   }
   canvas.style.width = "100%";
   canvas.style.height = "100%";
+  const aspect = cssW / cssH;
+  camera.aspect = aspect;
+  // Hold the original horizontal FOV (72° vertical at 160×256) so outer lanes stay visible
+  const hHalf = Math.atan(Math.tan(THREE.MathUtils.degToRad(36)) * FOV_REF_ASPECT);
+  baseFov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(hHalf) / aspect)), 60, 92);
+  camera.fov = baseFov;
+  camera.updateProjectionMatrix();
+  gfx.resize(cssW, cssH);
 }
 window.addEventListener("resize", layoutCanvas);
 window.addEventListener("orientationchange", () => setTimeout(layoutCanvas, 150));
 layoutCanvas();
+
+// ---------- Per-frame presentation (gfx / audio / vehicle feel) ----------
+const frameFx = { speed01: 0, boost: false, heat01: 0, flash: 0 };
+let prevSpeedForAccel = 0;
+let smoothAccel = 0;
+let skidAmt = 0;
+let skidStampT = 0;
+let engineOn = false;
+let musicOn = false;
+let fpsAccum = 0;
+let fpsFrames = 0;
+const _focus = new THREE.Vector3();
+const _tmpW = new THREE.Vector3();
+
+function topSpeedNow() {
+  return BASE_MAX_SPEED * topSpeedFactor(save);
+}
+
+/** Extra FOV at highway speed — sells the faster state without lowering the camera. */
+function highwayFovKick() {
+  if (getSettings().reduceMotion) return 0;
+  if (activeBiome !== "highway") return 0;
+  return 3 + 4 * Math.min(1, speed / Math.max(1, topSpeedNow() * HIGHWAY_SPEED_MUL));
+}
+
+function startDrivingAudio() {
+  if (!engineOn) { startEngine(); engineOn = true; }
+  if (!musicOn) { startMusic(1.2); musicOn = true; }
+}
+function stopDrivingAudio({ stinger = null } = {}) {
+  if (engineOn) { stopEngine(0.4); engineOn = false; }
+  if (musicOn) { stopMusic(stinger ? 0.6 : 1.2); musicOn = false; }
+  if (stinger) musicStinger(stinger);
+  setSkid(0);
+}
+
+function updateFrameFx(dt) {
+  const s = getSettings();
+  const driving = !!(running && alive && !gasVisit);
+  const top = Math.max(1, topSpeedNow());
+  frameFx.speed01 = driving ? Math.min(1.3, speed / top) : 0;
+  frameFx.boost = driving && boostTimer > 0;
+  frameFx.heat01 = driving ? heat / 100 : 0;
+
+  // Atmosphere / particles follow the player (menu: the parked car)
+  _focus.set(player.position.x, 0, player.position.z);
+  atmo.update(dt, { focus: _focus, biome: activeBiome });
+  particles.update(dt, { speed: driving ? speed : 0, focus: _focus });
+
+  // Player headlight spot rides the car
+  if (playerSpot && playerSpot.visible) {
+    _tmpW.set(0, 1.0, 1.7);
+    player.localToWorld(_tmpW);
+    playerSpot.position.copy(_tmpW);
+    _tmpW.set(0, 0, 16);
+    player.localToWorld(_tmpW);
+    playerSpot.target.position.copy(_tmpW);
+  }
+
+  // Vehicle rigs: wheels, steer, suspension
+  const accel = dt > 0 ? (speed - prevSpeedForAccel) / dt : 0;
+  prevSpeedForAccel = speed;
+  smoothAccel += (accel - smoothAccel) * Math.min(1, dt * 8);
+  const steer = driving ? THREE.MathUtils.clamp(laneVel * 0.12, -1, 1) : 0;
+  animateVehicle(player, {
+    dt,
+    speed: driving || intro ? speed : 0,
+    steer,
+    accel: braking ? -18 : smoothAccel,
+    lateral: driving ? -laneVel * (0.6 + speed / top) : 0,
+    rough: activeBiome === "rural" ? 0.008 : 0.004,
+  });
+  for (const t of activeTraffic) {
+    animateVehicle(t, { dt, speed: t.userData.speed || 0, steer: t.userData.mergeActive ? 0.25 * Math.sign((t.userData.mergeX ?? t.position.x) - t.position.x) : 0, accel: 0, lateral: 0 });
+  }
+
+  // Drift: hard lane changes at speed lay rubber + smoke, screech scales with slip
+  const slip = driving ? Math.abs(laneVel) * (speed / top) : 0;
+  const targetSkid = slip > 5.5 ? Math.min(1, (slip - 5.5) / 6) : 0;
+  skidAmt += (targetSkid - skidAmt) * Math.min(1, dt * 10);
+  setSkid(skidAmt > 0.05 ? skidAmt : 0);
+  if (skidAmt > 0.12) {
+    skidStampT -= dt;
+    if (skidStampT <= 0) {
+      skidStampT = 0.035;
+      const yaw = player.rotation.y;
+      for (const sx of [-0.78, 0.78]) {
+        _tmpW.set(sx, 0, -1.15);
+        player.localToWorld(_tmpW);
+        particles.skid(_tmpW.x, _tmpW.z, yaw);
+      }
+      if (Math.random() < skidAmt * 0.8) {
+        _tmpW.set((Math.random() - 0.5) * 1.4, 0.25, -1.4);
+        player.localToWorld(_tmpW);
+        particles.puff(_tmpW.x, _tmpW.y, _tmpW.z, { size: 1.2 + skidAmt, life: 0.9, alpha: 0.32 + skidAmt * 0.2, vz: -speed * 0.25, vy: 0.5, color: atmo.lightsOn > 0.5 ? 0x9a9aa4 : 0xdedee4 });
+      }
+    }
+  }
+
+  // Engine + music + siren spatial
+  if (driving) {
+    startDrivingAudio();
+    setEngineState({ speed01: Math.min(1, speed / (top * 1.25)), throttle01: braking ? 0 : (speed < top * 0.98 ? 1 : 0.55), boost: boostTimer > 0, braking });
+    const pursuitHeat = pursuit ? 1 : heat / 100;
+    setMusicIntensity(Math.min(1, 0.22 + pursuitHeat * 0.78 + (activeBiome === "highway" ? 0.1 : 0)));
+  } else if (gasVisit) {
+    setEngineState({ speed01: 0, throttle01: 0, boost: false, braking: true });
+    setMusicIntensity(Math.min(1, 0.3 + heat / 100 * 0.7));
+  }
+  if (driving) {
+    const closing = Math.max(0, Math.min(1, heat / 100));
+    setSirenSpatial({ pan: THREE.MathUtils.clamp(-laneX / 8, -0.6, 0.6), dist01: 1 - closing, closingSpeed01: closing });
+  }
+  audioTick(dt);
+
+  // FPS overlay (settings.showFps)
+  if (s.showFps) {
+    fpsAccum += dt;
+    fpsFrames++;
+    if (fpsAccum > 0.5) {
+      const ms = (fpsAccum / fpsFrames) * 1000;
+      showFpsOverlay(`${Math.round(1000 / ms)} FPS · ${ms.toFixed(1)} ms · ${gfx.tier.toUpperCase()} ×${gfx.pixelRatio.toFixed(2)} · ${renderer.info.render.calls} calls`);
+      fpsAccum = 0;
+      fpsFrames = 0;
+    }
+  } else if (fpsEl) {
+    fpsEl.remove();
+    fpsEl = null;
+  }
+}
+
+let fpsEl = null;
+function showFpsOverlay(text) {
+  if (!fpsEl) {
+    fpsEl = document.createElement("div");
+    fpsEl.id = "fps-overlay";
+    fpsEl.style.cssText = "position:fixed;left:8px;bottom:calc(8px + env(safe-area-inset-bottom));z-index:99;font:600 11px/1.2 Rajdhani,monospace;color:#9ff;background:rgba(0,0,0,.55);padding:3px 6px;border-radius:4px;pointer-events:none";
+    document.body.appendChild(fpsEl);
+  }
+  fpsEl.textContent = text;
+}
 
 function tick(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
@@ -3640,7 +3871,7 @@ function tick(now) {
     setBrakeLights(player, false);
   } else if (driving) {
     // Continuous accel toward per-car limiter; sticky brake decelerates to floor.
-    const limiter = BASE_MAX_SPEED * topSpeedFactor(save) * (boostTimer > 0 ? boostMul : 1);
+    const limiter = BASE_MAX_SPEED * topSpeedFactor(save) * (boostTimer > 0 ? boostMul : 1) * (activeBiome === "highway" ? HIGHWAY_SPEED_MUL : 1);
     const brakeFloor = limiter * BRAKE_SPEED_MUL;
     const accelRate = BASE_ACCEL * accelFactor(save);
     const brakeRate = BASE_BRAKE * brakesFactor(save);
@@ -3750,7 +3981,7 @@ function tick(now) {
     const look = gameplayCamLook(laneX, playerZ);
     if (braking) look.y -= 0.35;
     setCameraLook(look.x, look.y, look.z);
-    camFovTarget = 72 + (boostActive ? 5 : 0) - (braking ? 3.5 : 0);
+    camFovTarget = baseFov + (boostActive ? 5 : 0) - (braking ? 3.5 : 0) + highwayFovKick();
     worldGround.position.z = playerZ + 80;
   }
 
@@ -4185,7 +4416,7 @@ function tick(now) {
   }
 
   // Damped FOV for boost / brake (layoutCanvas resets base aspect)
-  if (!driving) camFovTarget = 72;
+  if (!driving) camFovTarget = baseFov;
   if (Math.abs(camera.fov - camFovTarget) > 0.05) {
     camera.fov = THREE.MathUtils.damp(camera.fov, camFovTarget, 8, dt);
     camera.updateProjectionMatrix();
@@ -4193,8 +4424,9 @@ function tick(now) {
 
   applyCameraShake(dt);
   updateSirenAudio(dt);
+  updateFrameFx(dt);
 
-  renderer.render(scene, camera);
+  gfx.render(scene, camera, dt, frameFx);
   requestAnimationFrame(tick);
 }
 
@@ -4204,6 +4436,7 @@ requestAnimationFrame(tick);
 
 window.__endlessChase = {
   startRun,
+  rollConditions,
   getRenderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? 0 }),
   setupMenuScene,
   beginBiomeTransition,
@@ -4242,6 +4475,8 @@ window.__endlessChase = {
     playerZ: +player.position.z.toFixed(2),
     playerYaw: +player.rotation.y.toFixed(3),
     carId: player.userData.carId,
+    conditions: runConditions ? { ...runConditions } : null,
+    gfx: { tier: gfx.tier, pixelRatio: +gfx.pixelRatio.toFixed(2), emaMs: +gfx.emaMs.toFixed(1) },
     runStats: { ...runStats },
     runMissionBonus,
     missions: trackSnapshot(save),

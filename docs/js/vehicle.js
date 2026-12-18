@@ -8,6 +8,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { CARS, glbUrl, NPC_TINTS } from "./cars.js?v=23";
+import { decalMat, glowSprite } from "./gfx/materials.js?v=1";
 
 /** Slightly larger than the old NES footprint for readable 3D meshes. */
 const TARGET_LEN = 3.7;
@@ -23,39 +24,85 @@ export const YAW_OFFSET = {};
 const prototypes = {};
 let ready = false;
 
-function toUnlitMaterials(root) {
+/**
+ * Convert the lowpoly GLB materials to cached PBR materials (shared across all clones of a
+ * model so traffic stays cheap). Body = clear-coated paint, glass = dark glossy, lights =
+ * emissive (blooms at night), wheels/trim = rubber/metal.
+ */
+const pbrCache = new Map();
+function toPbrMaterials(root, carId) {
   root.traverse((obj) => {
     if (!obj.isMesh) return;
     const srcList = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const isWheel = /^wheel/i.test(obj.name || "");
     const next = srcList.map((src) => {
-      if (!src) return new THREE.MeshBasicMaterial({ color: 0x888888 });
-      const mat = new THREE.MeshBasicMaterial({
-        color: src.color ? src.color.clone() : new THREE.Color(0xffffff),
-        map: src.map || null,
-        transparent: !!src.transparent,
-        opacity: src.opacity != null ? src.opacity : 1,
-        side: src.side != null ? src.side : THREE.FrontSide,
-        alphaTest: src.alphaTest || 0,
-      });
-      if (src.emissive && src.emissive.getHex() > 0) {
-        mat.color.lerp(src.emissive, 0.35);
+      const name = (src && src.name) || "mat";
+      const key = `${carId}:${name}:${isWheel ? "w" : "b"}`;
+      if (pbrCache.has(key)) return pbrCache.get(key);
+      let mat;
+      if (/glass/i.test(name)) {
+        mat = new THREE.MeshPhysicalMaterial({
+          color: 0x0c1218, roughness: 0.04, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.6,
+        });
+      } else if (/light/i.test(name)) {
+        mat = new THREE.MeshStandardMaterial({
+          color: 0xffffff, emissive: 0xfff2d6, emissiveIntensity: 2.4, roughness: 0.2, metalness: 0,
+          map: src?.map || null,
+        });
+        mat.userData.isCarLight = true;
+      } else {
+        const isPaint = /metal/i.test(name) && !isWheel;
+        mat = new THREE.MeshPhysicalMaterial({
+          color: src?.color ? src.color.clone() : new THREE.Color(0xffffff),
+          map: src?.map || null,
+          roughness: isWheel ? 0.75 : isPaint ? 0.32 : 0.55,
+          metalness: isWheel ? 0.25 : isPaint ? 0.55 : 0.1,
+          clearcoat: isPaint ? 1 : 0,
+          clearcoatRoughness: 0.08,
+          envMapIntensity: isPaint ? 1.25 : 0.8,
+        });
       }
+      if (src?.map) src.map.colorSpace = THREE.SRGBColorSpace;
+      mat.name = name;
+      pbrCache.set(key, mat);
       return mat;
     });
     obj.material = Array.isArray(obj.material) ? next : next[0];
-    obj.castShadow = false;
+    obj.castShadow = !/glass/i.test(next[0]?.name || "");
     obj.receiveShadow = false;
   });
 }
 
+/** Re-pivot wheel meshes on their own centre so spin/steer rotate in place. */
+function prepareWheels(model) {
+  const wheels = [];
+  model.traverse((obj) => {
+    if (obj.isMesh && /^wheel/i.test(obj.name || "")) wheels.push(obj);
+  });
+  const box = new THREE.Box3();
+  const c = new THREE.Vector3();
+  for (const w of wheels) {
+    w.geometry = w.geometry.clone();
+    w.geometry.computeBoundingBox();
+    box.copy(w.geometry.boundingBox);
+    box.getCenter(c);
+    if (c.lengthSq() > 1e-6) {
+      w.geometry.translate(-c.x, -c.y, -c.z);
+      w.position.add(c);
+    }
+    w.userData.wheel = true;
+    w.userData.baseRotY = w.rotation.y;
+  }
+  return wheels;
+}
+
+/** Clone only the materials a tint will touch; everything else stays shared. */
 function cloneMaterials(root) {
   root.traverse((obj) => {
     if (!obj.isMesh) return;
-    if (Array.isArray(obj.material)) {
-      obj.material = obj.material.map((m) => m.clone());
-    } else if (obj.material) {
-      obj.material = obj.material.clone();
-    }
+    const fix = (m) => (m && !m.userData?.isCarLight && !/glass/i.test(m.name || "") ? m.clone() : m);
+    if (Array.isArray(obj.material)) obj.material = obj.material.map(fix);
+    else if (obj.material) obj.material = fix(obj.material);
   });
 }
 
@@ -88,7 +135,8 @@ function normalizeModel(scene, carId) {
   wrap.name = `car_${carId}`;
 
   const model = scene.clone(true);
-  toUnlitMaterials(model);
+  prepareWheels(model);
+  toPbrMaterials(model, carId);
   wrap.add(model);
 
   const yaw = YAW_OFFSET[carId] ?? 0;
@@ -166,13 +214,13 @@ export function createVehicle(carId, opts = {}) {
     root.add(box);
   } else {
     root = proto.clone(true);
-    cloneMaterials(root);
     root.userData.carId = carId;
     root.userData.kind = "car";
   }
 
   const doTint = opts.tint === true || typeof opts.tint === "number";
   if (doTint && carId !== "police") {
+    cloneMaterials(root);
     const hex = typeof opts.tint === "number"
       ? opts.tint
       : NPC_TINTS[(Math.random() * NPC_TINTS.length) | 0];
@@ -182,7 +230,118 @@ export function createVehicle(carId, opts = {}) {
 
   attachBlinkers(root);
   attachBrakeLights(root);
+  attachLightFx(root, carId);
+  collectRig(root);
   return root;
+}
+
+/** Cache wheel + body references for animateVehicle(). */
+function collectRig(root) {
+  root.updateMatrixWorld(true);
+  const wheels = [];
+  root.traverse((o) => { if (o.userData?.wheel) wheels.push(o); });
+  // Front = larger local Z after normalization (headlights face +Z)
+  const zs = wheels.map((w) => {
+    const p = new THREE.Vector3();
+    w.getWorldPosition(p);
+    root.worldToLocal(p);
+    return p.z;
+  });
+  const mid = zs.length ? (Math.max(...zs) + Math.min(...zs)) / 2 : 0;
+  root.userData.wheels = wheels.map((w, i) => ({ mesh: w, front: zs[i] > mid, spin: 0 }));
+  root.userData.body = root.children.find((c) => !c.isSprite && c.type === "Group" && !c.userData.blinkerGlow && !c.userData.brakeGlow && !c.userData.lightFx) || root.children[0];
+  root.userData.susp = { pitch: 0, roll: 0, pitchV: 0, rollV: 0, bounce: 0 };
+}
+
+const _geoCache = new Map();
+function quadOnGround(w, l, x, z, dir) {
+  const g = new THREE.PlaneGeometry(w, l);
+  g.rotateX(-Math.PI / 2);
+  // flip so texture "top" (v=1) points along dir (+1 forward / -1 backward)
+  if (dir < 0) g.rotateY(Math.PI);
+  g.translate(x, 0.035, z + (dir * l) / 2);
+  return g;
+}
+
+/**
+ * Headlight beams on the road, glow sprites on lamps, and wet-road streak reflections
+ * for head + tail lamps. Materials are shared decals whose opacity follows lights-on /
+ * wetness globally (see materials.updateDecals), so there is no per-car update cost.
+ */
+function attachLightFx(root, carId) {
+  if (root.userData.lightFx) return;
+  const fx = new THREE.Group();
+  fx.userData.lightFx = true;
+  fx.name = "lightFx";
+  const key = carId;
+  if (!_geoCache.has(key)) {
+    root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(root.children[0]);
+    const front = box.max.z - 0.15;
+    const back = box.min.z + 0.15;
+    const half = Math.min(0.75, (box.max.x - box.min.x) / 2 - 0.25);
+    _geoCache.set(key, { front, back, half, top: box.max.y });
+  }
+  const dims = _geoCache.get(key);
+  const beam = new THREE.Mesh(quadOnGround(3.4, 11, 0, dims.front, 1), decalMat("beam", 0xfff1d6, 0.28));
+  beam.renderOrder = 2;
+  const headStreak = new THREE.Group();
+  for (const sx of [-1, 1]) {
+    const m = new THREE.Mesh(quadOnGround(0.55, 5.5, sx * dims.half, dims.front, 1), decalMat("streak", 0xfff1d6, 0.55));
+    m.renderOrder = 2;
+    headStreak.add(m);
+    const t = new THREE.Mesh(quadOnGround(0.5, 4.5, sx * dims.half, dims.back, -1), decalMat("streak", 0xff2a2a, 0.6));
+    t.renderOrder = 2;
+    headStreak.add(t);
+    const hg = new THREE.Sprite(glowSprite(0xfff3dc, 2.2));
+    hg.position.set(sx * dims.half, 0.62, dims.front + 0.05);
+    hg.scale.set(0.9, 0.9, 1);
+    fx.add(hg);
+    const tg = new THREE.Sprite(glowSprite(0xff2030, 1.6));
+    tg.position.set(sx * dims.half, 0.68, dims.back - 0.05);
+    tg.scale.set(0.7, 0.7, 1);
+    fx.add(tg);
+  }
+  fx.add(beam, headStreak);
+  fx.traverse((o) => { o.castShadow = false; o.receiveShadow = false; });
+  root.add(fx);
+  root.userData.lightFx = fx;
+  root.userData.lightDims = dims;
+}
+
+/**
+ * Per-frame vehicle animation: wheel spin + front steer, suspension pitch/roll spring on the
+ * body (not the root, which gameplay owns), slight bounce at speed.
+ * @param {THREE.Object3D} root
+ * @param {{dt:number, speed:number, steer?:number, accel?:number, lateral?:number, rough?:number}} s
+ */
+export function animateVehicle(root, s) {
+  const ud = root.userData;
+  if (!ud.wheels) collectRig(root);
+  const dt = Math.min(0.05, s.dt || 0.016);
+  const spinRate = (s.speed || 0) / 0.36;
+  for (const w of ud.wheels) {
+    w.spin = (w.spin + spinRate * dt) % (Math.PI * 2);
+    w.mesh.rotation.x = w.spin;
+    if (w.front) w.mesh.rotation.y = (w.mesh.userData.baseRotY || 0) + (s.steer || 0) * 0.45;
+  }
+  const body = ud.body;
+  if (!body) return;
+  const sp = ud.susp;
+  // Critically-damped-ish springs toward targets from accel (pitch) and lateral accel (roll)
+  const pitchT = THREE.MathUtils.clamp(-(s.accel || 0) * 0.006, -0.06, 0.06);
+  const rollT = THREE.MathUtils.clamp((s.lateral || 0) * 0.012, -0.09, 0.09);
+  const k = 90;
+  const c = 14;
+  sp.pitchV += ((pitchT - sp.pitch) * k - sp.pitchV * c) * dt;
+  sp.pitch += sp.pitchV * dt;
+  sp.rollV += ((rollT - sp.roll) * k - sp.rollV * c) * dt;
+  sp.roll += sp.rollV * dt;
+  sp.bounce += dt * (6 + (s.speed || 0) * 0.3);
+  const rough = (s.rough ?? 0.004) * Math.min(1, (s.speed || 0) / 20);
+  body.rotation.x = sp.pitch;
+  body.rotation.z = sp.roll;
+  body.position.y = (body.userData.baseY ??= body.position.y) + Math.sin(sp.bounce) * rough + Math.sin(sp.bounce * 2.3) * rough * 0.5;
 }
 
 /** Hot amber used for merge blinkers — brighter than NES orange so it reads at chase distance. */
@@ -221,17 +380,17 @@ export function ensureBlinkers(root) {
   const mk = (x) => {
     const group = new THREE.Group();
     // Sit proud of the rear bumper so the glow clears the body mesh
-    group.position.set(x, 0.75, -1.78);
+    group.position.set(x * 0.92, 0.7, -1.82);
     group.visible = false;
 
     // Solid amber shell + white core — readable even without the bloom
     const shell = new THREE.Mesh(
-      new THREE.BoxGeometry(0.7, 0.5, 0.35),
-      new THREE.MeshBasicMaterial({ color: BLINKER_AMBER, fog: false })
+      new THREE.BoxGeometry(0.34, 0.16, 0.08),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(BLINKER_AMBER).multiplyScalar(3), fog: false })
     );
     const core = new THREE.Mesh(
-      new THREE.BoxGeometry(0.4, 0.3, 0.4),
-      new THREE.MeshBasicMaterial({ color: BLINKER_CORE, fog: false })
+      new THREE.BoxGeometry(0.18, 0.08, 0.1),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(BLINKER_CORE).multiplyScalar(4), fog: false })
     );
 
     // Camera-facing bloom (Sprite) — stays round from the high chase cam
@@ -246,7 +405,7 @@ export function ensureBlinkers(root) {
       fog: false,
     });
     const glow = new THREE.Sprite(glowMat);
-    glow.scale.set(2.8, 2.8, 1);
+    glow.scale.set(1.5, 1.5, 1);
     glow.position.set(0, 0.15, -0.15);
     glow.renderOrder = 10;
 
@@ -261,7 +420,7 @@ export function ensureBlinkers(root) {
       fog: false,
     });
     const bloom = new THREE.Sprite(bloomMat);
-    bloom.scale.set(5.0, 5.0, 1);
+    bloom.scale.set(2.6, 2.6, 1);
     bloom.position.set(0, 0.2, -0.25);
     bloom.renderOrder = 9;
 
@@ -316,16 +475,16 @@ export function ensureBrakeLights(root) {
   const mk = (x) => {
     const group = new THREE.Group();
     // Inboard of blinkers (±0.85); proud of the rear bumper
-    group.position.set(x, 0.72, -1.78);
+    group.position.set(x * 1.4, 0.68, -1.82);
     group.visible = false;
 
     const shell = new THREE.Mesh(
-      new THREE.BoxGeometry(0.55, 0.38, 0.32),
-      new THREE.MeshBasicMaterial({ color: BRAKE_RED, fog: false })
+      new THREE.BoxGeometry(0.36, 0.14, 0.08),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(BRAKE_RED).multiplyScalar(3.5), fog: false })
     );
     const core = new THREE.Mesh(
-      new THREE.BoxGeometry(0.32, 0.22, 0.36),
-      new THREE.MeshBasicMaterial({ color: BRAKE_CORE, fog: false })
+      new THREE.BoxGeometry(0.2, 0.07, 0.1),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(BRAKE_CORE).multiplyScalar(4), fog: false })
     );
 
     const glowMat = new THREE.SpriteMaterial({
@@ -339,7 +498,7 @@ export function ensureBrakeLights(root) {
       fog: false,
     });
     const glow = new THREE.Sprite(glowMat);
-    glow.scale.set(2.4, 2.4, 1);
+    glow.scale.set(1.3, 1.3, 1);
     glow.position.set(0, 0.12, -0.15);
     glow.renderOrder = 10;
 
@@ -354,7 +513,7 @@ export function ensureBrakeLights(root) {
       fog: false,
     });
     const bloom = new THREE.Sprite(bloomMat);
-    bloom.scale.set(4.2, 4.2, 1);
+    bloom.scale.set(2.2, 2.2, 1);
     bloom.position.set(0, 0.16, -0.22);
     bloom.renderOrder = 9;
 
