@@ -1,7 +1,9 @@
 <!DOCTYPE html>
 <!--
-  Endless Chase — static shell for the NES WebGL client (GitHub Pages root).
-  Boots game.js via import map (Three.js CDN). Panels: menu, HUD, pump, garage, game over.
+  Endless Chase — static shell for the WebGL client (GitHub Pages root).
+  Boots game.js via import map (vendored Three.js). Overlay UI lives in #ui inside the
+  9:16 #game-stage. Panels driven by game.js: menu, howto, HUD, pump, garage, game over.
+  Panels driven by js/ui/index.js: pause, settings, loadout, credits (+ HUD extras, toasts).
 -->
 <html lang="en">
 <head>
@@ -10,169 +12,202 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#000000" />
+  <meta name="theme-color" content="#05070b" />
   <title>Endless Chase</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="styles.css?v=32" />
+  <link rel="preload" href="vendor/fonts/orbitron-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="vendor/fonts/rajdhani-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="styles.css?v=40" />
 </head>
 <body>
   <div id="game-root">
     <div id="game-stage">
       <canvas id="c" width="144" height="256"></canvas>
-    </div>
 
-    <div id="fx-flash" class="fx-flash" aria-hidden="true"></div>
-    <div id="fx-heat-vignette" class="fx-heat-vignette" aria-hidden="true"></div>
-    <div id="fx-speedlines" class="fx-speedlines hidden" aria-hidden="true"></div>
+      <div id="fx-speedlines" class="fx-speedlines hidden" aria-hidden="true"></div>
+      <div id="fx-heat-vignette" class="fx-heat-vignette" aria-hidden="true"></div>
+      <div id="fx-damage" class="fx-damage" aria-hidden="true"></div>
+      <div id="fx-letterbox" class="fx-letterbox" aria-hidden="true"><i></i><i></i></div>
 
-    <div id="ui">
-      <div id="menu-hero" class="menu-hero">
-        <h1 class="brand">Endless <span>Chase</span></h1>
-        <p class="menu-tagline">YOU'RE THE WHEELMAN</p>
-        <p id="menu-high" class="menu-high" aria-label="High score">BEST 0 m</p>
-      </div>
-      <div id="menu-boarding" class="menu-boarding hidden" aria-live="polite">
-        <p id="menu-boarding-line" class="menu-boarding-line">WAITING FOR CREW...</p>
-        <p class="menu-boarding-hint">TAP TO SKIP</p>
-      </div>
-      <section id="panel-menu" class="panel">
-        <div id="menu-missions" class="menu-missions" aria-label="Missions"></div>
-        <button type="button" id="btn-play" class="btn primary btn-engine">Start Engine</button>
-        <button type="button" id="btn-howto" class="btn">How to Play</button>
-        <button type="button" id="btn-upgrades-menu" class="btn">Garage</button>
-      </section>
-
-      <section id="panel-howto" class="panel howto-panel hidden" aria-modal="true" role="dialog" aria-labelledby="howto-title">
-        <p id="howto-step" class="howto-step">1 / 5</p>
-        <h2 id="howto-title" class="howto-title">STEER</h2>
-        <p id="howto-body" class="howto-body">Swipe left/right or press A/D to change lanes. Keep left of the double yellow in the city.</p>
-        <div id="howto-callout" class="howto-callout" aria-hidden="true"></div>
-        <div class="howto-actions">
-          <button type="button" id="btn-howto-next" class="btn primary">Next</button>
-          <button type="button" id="btn-howto-skip" class="btn ghost">Skip</button>
+      <div id="ui">
+        <div id="menu-hero" class="menu-hero">
+          <h1 class="brand"><span class="brand-top">Endless</span><span class="brand-bottom">Chase</span></h1>
+          <p class="menu-tagline">You're the wheelman</p>
+          <p id="menu-high" class="menu-high" aria-label="High score">BEST 0 m</p>
         </div>
-      </section>
-
-      <section id="panel-hud" class="panel hud hidden">
-        <div class="hud-row">
-          <span id="hud-distance">0 m</span>
-          <span id="hud-high" class="hud-high">BEST 0 m</span>
-          <span id="hud-coins">$0</span>
+        <div id="menu-boarding" class="menu-boarding hidden" aria-live="polite">
+          <p id="menu-boarding-line" class="menu-boarding-line">WAITING FOR CREW...</p>
+          <p class="menu-boarding-hint">Tap to skip</p>
         </div>
-        <p id="hud-mission" class="hud-mission" aria-label="Active mission">GAS 0/1</p>
 
-        <div id="hud-heat" class="police-bar" aria-label="Police proximity">
-          <div class="police-siren police-siren-l" aria-hidden="true"></div>
-          <div class="police-track">
-            <div id="hud-heat-fill" class="police-fill"></div>
+        <section id="panel-menu" class="panel">
+          <div id="menu-missions" class="menu-missions" aria-label="Missions"></div>
+          <button type="button" id="btn-play" class="btn primary btn-engine">Start Engine</button>
+          <div class="menu-grid">
+            <button type="button" id="btn-daily" class="btn">Daily Run</button>
+            <button type="button" id="btn-upgrades-menu" class="btn">Garage</button>
+            <button type="button" id="btn-howto" class="btn">How to Play</button>
+            <button type="button" id="btn-settings" class="btn">Settings</button>
           </div>
-          <div class="police-siren police-siren-r" aria-hidden="true"></div>
-          <span class="police-label">COPS</span>
-        </div>
+          <button type="button" id="btn-credits" class="btn link">Credits</button>
+        </section>
 
-        <div id="hud-cue-stack" class="hud-cue-stack" aria-live="polite">
-          <div id="hud-boost" class="boost hidden">BOOST</div>
-          <div id="hud-mission-clear" class="mission-clear hidden"></div>
-          <div id="hud-light" class="light-hint hidden"></div>
-          <div id="hud-turn" class="turn-cue hidden"></div>
-          <div id="hud-lane-warn" class="lane-warn hidden">WRONG WAY</div>
-          <div id="hud-gas-warn" class="gas-warn hidden" aria-live="assertive">LOW FUEL</div>
-          <div id="hud-gas-hint" class="gas-hint hidden">Move closer to enter</div>
-          <div id="hud-coach" class="hud-coach hidden" aria-live="polite">
-            <p id="hud-coach-text" class="hud-coach-text"></p>
-            <button type="button" id="btn-coach-next" class="btn small primary">Got it</button>
+        <section id="panel-howto" class="panel howto-panel hidden" aria-modal="true" role="dialog" aria-labelledby="howto-title">
+          <p id="howto-step" class="howto-step">1 / 5</p>
+          <h2 id="howto-title" class="howto-title">STEER</h2>
+          <p id="howto-body" class="howto-body">Swipe left/right or press A/D to change lanes. Keep left of the double yellow in the city.</p>
+          <div id="howto-callout" class="howto-callout" aria-hidden="true"></div>
+          <div class="howto-actions">
+            <button type="button" id="btn-howto-next" class="btn primary">Next</button>
+            <button type="button" id="btn-howto-skip" class="btn ghost">Skip</button>
           </div>
-        </div>
+        </section>
 
-        <div id="hud-cluster" class="gauge-cluster" aria-label="Gauges">
-          <div id="hud-gas-block" class="gas-gauge ok" aria-label="Fuel">
-            <div class="gauge-labels">
-              <span class="gauge-label gauge-label-ok">FUEL</span>
-              <span class="gauge-label gauge-label-crit">LOW!</span>
+        <section id="panel-hud" class="panel hud hidden">
+          <div class="hud-top">
+            <div class="hud-run">
+              <span id="hud-distance" class="hud-distance">0 m</span>
+              <span id="hud-high" class="hud-high">BEST 0 m</span>
+              <p id="hud-mission" class="hud-mission" aria-label="Active mission">GAS 0/1</p>
             </div>
-            <div class="fuel-row">
-              <div class="fuel-icon" aria-hidden="true">
-                <span class="fuel-nozzle"></span>
-                <span class="fuel-body"></span>
-                <span class="fuel-base"></span>
-              </div>
-              <div id="hud-gas" class="gas-bar">
-                <div id="hud-gas-fill" class="gas-fill"></div>
-              </div>
+            <div class="hud-right">
+              <span id="hud-coins" class="hud-coins">$0</span>
+              <button type="button" id="btn-pause" class="hud-pause" aria-label="Pause"><i></i><i></i></button>
             </div>
           </div>
-          <div id="hud-speed" class="speedo" aria-label="Speed">0</div>
-        </div>
 
-        <div id="hud-station-float" class="station-float hidden" role="status" aria-live="polite">SWIPE TO ENTER</div>
-        <button type="button" id="hud-merge-btn" class="merge-btn hidden">MERGE WHEN CLEAR</button>
-      </section>
+          <div id="hud-heat" class="police-bar" aria-label="Police proximity">
+            <div class="police-siren police-siren-l" aria-hidden="true"></div>
+            <div class="police-track">
+              <div id="hud-heat-fill" class="police-fill"></div>
+              <span class="police-you" aria-hidden="true"></span>
+            </div>
+            <div class="police-siren police-siren-r" aria-hidden="true"></div>
+            <span class="police-label">COPS</span>
+          </div>
 
-      <section id="panel-pump" class="panel pump-panel hidden" aria-modal="true" role="dialog" aria-labelledby="pump-title">
-        <div class="pump-shell" id="pump-shell">
-          <h2 id="pump-title" class="pump-title">GAS PUMP</h2>
-          <p id="pump-current" class="pump-current">FUEL 50%</p>
-          <div class="pump-preview-bar" aria-hidden="true">
-            <div id="pump-bar-now" class="pump-bar-now"></div>
+          <div id="hud-cue-stack" class="hud-cue-stack" aria-live="polite">
+            <div id="hud-boost" class="boost hidden">BOOST</div>
+            <div id="hud-mission-clear" class="mission-clear hidden"></div>
+            <div id="hud-light" class="light-hint hidden"></div>
+            <div id="hud-turn" class="turn-cue hidden"></div>
+            <div id="hud-lane-warn" class="lane-warn hidden">WRONG WAY</div>
+            <div id="hud-gas-warn" class="gas-warn hidden" aria-live="assertive">LOW FUEL</div>
+            <div id="hud-gas-hint" class="gas-hint hidden">Move closer to enter</div>
+            <div id="hud-coach" class="hud-coach hidden" aria-live="polite">
+              <p id="hud-coach-text" class="hud-coach-text"></p>
+              <button type="button" id="btn-coach-next" class="btn small primary">Got it</button>
+            </div>
           </div>
-          <div class="pump-heat-row">
-            <span class="pump-heat-label">COPS</span>
-            <div class="pump-heat-bar"><div id="pump-heat-fill" class="pump-heat-fill"></div></div>
-          </div>
-          <button type="button" id="btn-pump-hold" class="btn pump-hold primary">HOLD TO FILL</button>
-          <p id="pump-preview" class="pump-preview">RELEASE TO STOP · HOLD TOO LONG = BUSTED</p>
-        </div>
-      </section>
 
-      <section id="panel-gameover" class="panel hidden">
-        <h2 id="go-title">Busted!</h2>
-        <p id="go-score">0 m</p>
-        <p id="go-high" class="go-high">BEST 0 m</p>
-        <p id="go-coins">+$0</p>
-        <div id="go-missions" class="go-missions" aria-label="Missions cleared"></div>
-        <button type="button" id="btn-retry" class="btn primary" disabled>Retry</button>
-        <button type="button" id="btn-upgrades-go" class="btn">Garage</button>
-        <button type="button" id="btn-menu" class="btn ghost">Menu</button>
-      </section>
+          <div id="hud-cluster" class="gauge-cluster" aria-label="Gauges">
+            <div id="hud-gas-block" class="gas-gauge ok" aria-label="Fuel">
+              <div class="gauge-labels">
+                <span class="gauge-label gauge-label-ok">FUEL</span>
+                <span class="gauge-label gauge-label-crit">LOW!</span>
+              </div>
+              <div class="fuel-row">
+                <div class="fuel-icon" aria-hidden="true">
+                  <span class="fuel-nozzle"></span>
+                  <span class="fuel-body"></span>
+                  <span class="fuel-base"></span>
+                </div>
+                <div id="hud-gas" class="gas-bar">
+                  <div id="hud-gas-fill" class="gas-fill"></div>
+                </div>
+              </div>
+            </div>
+            <div id="hud-speed" class="speedo" aria-label="Speed">0</div>
+            <div id="hud-boost-gauge" class="boost-gauge" aria-label="Boost">
+              <svg viewBox="0 0 40 40" aria-hidden="true"><circle class="ring-bg" cx="20" cy="20" r="16" /><circle id="hud-boost-ring" class="ring-fg" cx="20" cy="20" r="16" pathLength="100" /></svg>
+              <span class="boost-gauge-label">NOS</span>
+            </div>
+          </div>
 
-      <section id="panel-upgrades" class="panel hidden">
-        <h2>Garage</h2>
-        <p id="up-coins">CASH $0</p>
-        <p id="up-car-name" class="garage-car-name">Mobil</p>
-        <div id="car-list" class="car-list" role="list"></div>
-        <div class="garage-actions">
-          <button type="button" id="btn-car-action" class="btn small">Select</button>
-        </div>
-        <div class="upgrade-row">
-          <div class="upgrade-meta">
-            <span id="up-speed-label">SPEED</span>
-            <div id="up-speed-pips" class="upgrade-pips" aria-hidden="true"></div>
+          <div id="hud-station-float" class="station-float hidden" role="status" aria-live="polite">SWIPE TO ENTER</div>
+          <button type="button" id="hud-merge-btn" class="merge-btn hidden">MERGE WHEN CLEAR</button>
+        </section>
+
+        <section id="panel-pump" class="panel pump-panel hidden" aria-modal="true" role="dialog" aria-labelledby="pump-title">
+          <div class="pump-shell" id="pump-shell">
+            <h2 id="pump-title" class="pump-title">Gas pump</h2>
+            <p id="pump-current" class="pump-current">FUEL 50%</p>
+            <div class="pump-preview-bar" aria-hidden="true">
+              <div id="pump-bar-now" class="pump-bar-now"></div>
+            </div>
+            <div class="pump-heat-row">
+              <span class="pump-heat-label">COPS</span>
+              <div class="pump-heat-bar"><div id="pump-heat-fill" class="pump-heat-fill"></div></div>
+            </div>
+            <button type="button" id="btn-pump-hold" class="btn pump-hold primary">HOLD TO FILL</button>
+            <p id="pump-preview" class="pump-preview">RELEASE TO STOP · HOLD TOO LONG = BUSTED</p>
           </div>
-          <button type="button" id="btn-up-speed" class="btn small">Buy</button>
-        </div>
-        <div class="upgrade-row">
-          <div class="upgrade-meta">
-            <span id="up-accel-label">ACCEL</span>
-            <div id="up-accel-pips" class="upgrade-pips" aria-hidden="true"></div>
+        </section>
+
+        <section id="panel-gameover" class="panel hidden">
+          <h2 id="go-title">Busted!</h2>
+          <p id="go-score">0 m</p>
+          <p id="go-high" class="go-high">BEST 0 m</p>
+          <p id="go-coins">+$0</p>
+          <div id="go-stats" class="go-stats" aria-label="Run stats"></div>
+          <div id="go-missions" class="go-missions" aria-label="Missions cleared"></div>
+          <button type="button" id="btn-retry" class="btn primary" disabled>Retry</button>
+          <div class="go-actions">
+            <button type="button" id="btn-upgrades-go" class="btn">Garage</button>
+            <button type="button" id="btn-menu" class="btn ghost">Menu</button>
           </div>
-          <button type="button" id="btn-up-accel" class="btn small">Buy</button>
-        </div>
-        <div class="upgrade-row">
-          <div class="upgrade-meta">
-            <span id="up-handling-label">HANDL</span>
-            <div id="up-handling-pips" class="upgrade-pips" aria-hidden="true"></div>
+        </section>
+
+        <section id="panel-upgrades" class="panel hidden">
+          <h2>Garage</h2>
+          <p id="up-coins">CASH $0</p>
+          <p id="up-car-name" class="garage-car-name">Mobil</p>
+          <div id="car-list" class="car-list" role="list"></div>
+          <div class="garage-actions">
+            <button type="button" id="btn-car-action" class="btn small">Select</button>
           </div>
-          <button type="button" id="btn-up-handling" class="btn small">Buy</button>
-        </div>
-        <div class="upgrade-row">
-          <div class="upgrade-meta">
-            <span id="up-brakes-label">BRAKES</span>
-            <div id="up-brakes-pips" class="upgrade-pips" aria-hidden="true"></div>
+          <div class="upgrade-row">
+            <div class="upgrade-meta">
+              <span id="up-speed-label">SPEED</span>
+              <div id="up-speed-pips" class="upgrade-pips" aria-hidden="true"></div>
+            </div>
+            <button type="button" id="btn-up-speed" class="btn small">Buy</button>
           </div>
-          <button type="button" id="btn-up-brakes" class="btn small">Buy</button>
-        </div>
-        <button type="button" id="btn-up-back" class="btn ghost">Back</button>
-      </section>
+          <div class="upgrade-row">
+            <div class="upgrade-meta">
+              <span id="up-accel-label">ACCEL</span>
+              <div id="up-accel-pips" class="upgrade-pips" aria-hidden="true"></div>
+            </div>
+            <button type="button" id="btn-up-accel" class="btn small">Buy</button>
+          </div>
+          <div class="upgrade-row">
+            <div class="upgrade-meta">
+              <span id="up-handling-label">HANDL</span>
+              <div id="up-handling-pips" class="upgrade-pips" aria-hidden="true"></div>
+            </div>
+            <button type="button" id="btn-up-handling" class="btn small">Buy</button>
+          </div>
+          <div class="upgrade-row">
+            <div class="upgrade-meta">
+              <span id="up-brakes-label">BRAKES</span>
+              <div id="up-brakes-pips" class="upgrade-pips" aria-hidden="true"></div>
+            </div>
+            <button type="button" id="btn-up-brakes" class="btn small">Buy</button>
+          </div>
+          <button type="button" id="btn-up-back" class="btn ghost">Back</button>
+        </section>
+
+        <!-- Panels below are rendered by js/ui/*.js (empty until opened). -->
+        <section id="panel-loadout" class="panel modal loadout-panel hidden" role="dialog" aria-modal="true" aria-labelledby="loadout-title"></section>
+        <section id="panel-pause" class="panel modal pause-panel hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title"></section>
+        <section id="panel-settings" class="panel modal settings-panel hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title"></section>
+        <section id="panel-credits" class="panel modal credits-panel hidden" role="dialog" aria-modal="true" aria-labelledby="credits-title"></section>
+
+        <div id="ui-toasts" class="ui-toasts" aria-live="polite"></div>
+        <div id="ui-fps" class="ui-fps hidden" aria-hidden="true"></div>
+      </div>
+
+      <div id="fx-flash" class="fx-flash" aria-hidden="true"></div>
     </div>
   </div>
   <script type="importmap">
