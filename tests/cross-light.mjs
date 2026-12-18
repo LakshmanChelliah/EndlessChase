@@ -8,6 +8,12 @@ import { chromium } from "playwright";
 const base = process.argv[2] || "http://localhost:4173";
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH || undefined, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
 const page = await browser.newPage();
+// EC_TEST_LOW_QUALITY: SwiftShader renders on the CPU — keep frames fast so input timing stays realistic
+await page.addInitScript(() => {
+  if (!localStorage.getItem("EndlessChase.Settings.v1")) {
+    localStorage.setItem("EndlessChase.Settings.v1", JSON.stringify({ quality: "low", autoQuality: false, resScale: 0.5 }));
+  }
+});
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 

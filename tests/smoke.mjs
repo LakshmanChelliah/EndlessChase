@@ -10,6 +10,12 @@ const base = process.argv[2] || "http://localhost:4173";
 
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH || undefined, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
 const page = await browser.newPage();
+// EC_TEST_LOW_QUALITY: SwiftShader renders on the CPU — keep frames fast so input timing stays realistic
+await page.addInitScript(() => {
+  if (!localStorage.getItem("EndlessChase.Settings.v1")) {
+    localStorage.setItem("EndlessChase.Settings.v1", JSON.stringify({ quality: "low", autoQuality: false, resScale: 0.5 }));
+  }
+});
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 page.on("console", (msg) => {
@@ -160,7 +166,18 @@ if (!box) throw new Error("canvas missing");
 const sx = box.x + box.width * 0.5;
 const sy = box.y + box.height * 0.55;
 
+/** Traffic is live in this test; if a random wreck ended the run, restart so we test input, not luck. */
+async function ensureDriving() {
+  const st = await page.evaluate(() => window.__endlessChase.getState());
+  if (!st.alive || !st.running) {
+    await page.evaluate(() => window.__endlessChase.startRun({ instant: true }));
+    await page.waitForTimeout(600);
+  }
+  await page.evaluate(() => window.__endlessChase.debugClearHazards?.());
+}
+
 async function slowSwipeLaneChange() {
+  await ensureDriving();
   const lanePreSlow = await page.evaluate(() => window.__endlessChase.getState().lane);
   await page.mouse.move(sx, sy);
   await page.mouse.down();
@@ -194,6 +211,9 @@ if (swipe.lanePostSlow === swipe.lanePreSlow) {
     await page.keyboard.press("ArrowRight");
     await page.waitForTimeout(400);
   }
+  await ensureDriving();
+  // A fork prompt consumes side swipes (it picks the exit) — wait it out so we test steering
+  await page.waitForFunction(() => !window.__endlessChase.getState().turnActive, null, { timeout: 8000 }).catch(() => {});
   const lanePreDiag = await page.evaluate(() => window.__endlessChase.getState().lane);
   const dx = box.x + box.width * 0.5;
   const dy = box.y + box.height * 0.55;
@@ -208,7 +228,8 @@ if (swipe.lanePostSlow === swipe.lanePreSlow) {
   await page.waitForTimeout(200);
   const lanePostDiag = await page.evaluate(() => window.__endlessChase.getState().lane);
   if (lanePostDiag === lanePreDiag) {
-    throw new Error(`diagonal side swipe did not change lane (was ${lanePreDiag})`);
+    const st = await page.evaluate(() => window.__endlessChase.getState());
+    throw new Error(`diagonal side swipe did not change lane (was ${lanePreDiag}) ` + JSON.stringify({ alive: st.alive, running: st.running, turn: st.turnActive, usable: st.controlUsable, gas: st.gasVisit, biome: st.biome, nearbyStation: st.nearbyStation, laneX: st.laneX, laneTargetX: st.laneTargetX }));
   }
 }
 
@@ -232,6 +253,7 @@ await page.evaluate(() => {
 });
 
 await page.goto(base, { waitUntil: "networkidle" });
+await page.waitForFunction(() => !!window.__endlessChase?.getSave, null, { timeout: 30000 });
 const menuHigh = await page.textContent("#menu-high");
 if (!/BEST\s+250\s*m/.test(menuHigh || "")) throw new Error("menu high score missing: " + menuHigh);
 
@@ -339,6 +361,7 @@ await page.evaluate(() => {
   }));
 });
 await page.reload({ waitUntil: "networkidle" });
+await page.waitForFunction(() => !!window.__endlessChase?.getSave, null, { timeout: 30000 });
 const migrated = await page.evaluate(() => window.__endlessChase.getSave());
 if (migrated.version !== 3 || !migrated.missions?.tracks?.gasVisits) {
   throw new Error("v2→v3 mission migrate failed: " + JSON.stringify(migrated));

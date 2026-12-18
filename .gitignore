@@ -48,3 +48,6 @@ Desktop.ini
 node_modules/
 .cache/
 package-lock.json
+
+# local scratch / screenshots
+.scratch/
