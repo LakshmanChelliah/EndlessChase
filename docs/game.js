@@ -272,7 +272,7 @@ function applyCameraShake(dt) {
 function ensureExhaustFlicker() {
   if (exhaustFlicker || !player) return;
   exhaustFlicker = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: getTextures().glow, color: NES.orange, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    map: getTextures().glow, color: NES.orange, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
   }));
   exhaustFlicker.scale.set(0.35, 0.35, 1);
   exhaustFlicker.position.set(0, 0.35, -1.55);
@@ -4450,6 +4450,9 @@ function updateFrameFx(dt) {
       }
     }
   }
+
+  // Idle exhaust pop is a title-screen flourish only
+  if (exhaustFlicker && (running || intro)) exhaustFlicker.visible = false;
 
   // Engine + music + siren spatial
   if (driving) {

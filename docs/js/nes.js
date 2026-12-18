@@ -128,11 +128,6 @@ function addStreetLight(root, x, z, side, color, { arm = 2.2, height = 6.2, pool
   const hx = x - side * (arm - 0.15);
   const head = box(0.55, 0.12, 0.3, glow(color, 4.0, { night: true, key: "lamphead" }), hx, height - 0.22, z, { shadow: false });
   root.add(head);
-  const halo = new THREE.Sprite(glowSprite(color, 0.85));
-  halo.position.set(hx, height - 0.35, z);
-  halo.scale.set(1.7, 1.7, 1);
-  halo.userData.keep = true;
-  root.add(halo);
   if (pools) {
     root.add(decal(6.5, 6.5, decalMat("pool", color, 0.22), hx, z, 0.028));
     // Wet-road reflection: a long streak from the lamp foot toward the chase camera

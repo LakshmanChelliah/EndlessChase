@@ -35,7 +35,8 @@ function toPbrMaterials(root, carId) {
   root.traverse((obj) => {
     if (!obj.isMesh) return;
     const srcList = Array.isArray(obj.material) ? obj.material : [obj.material];
-    const isWheel = /^wheel/i.test(obj.name || "");
+    let isWheel = false;
+    for (let x = obj; x; x = x.parent) if (/^wheel/i.test(x.name || "")) { isWheel = true; break; }
     const next = srcList.map((src) => {
       const name = (src && src.name) || "mat";
       const key = `${carId}:${name}:${isWheel ? "w" : "b"}`;
@@ -74,27 +75,46 @@ function toPbrMaterials(root, carId) {
   });
 }
 
-/** Re-pivot wheel meshes on their own centre so spin/steer rotate in place. */
+/**
+ * Wheel nodes are glTF nodes named "wheel…" (a Mesh, or a Group of per-material meshes).
+ * Re-pivot each so its origin is the wheel centre; spin/steer then rotate in place.
+ */
 function prepareWheels(model) {
-  const wheels = [];
+  const nodes = [];
   model.traverse((obj) => {
-    if (obj.isMesh && /^wheel/i.test(obj.name || "")) wheels.push(obj);
+    if (/^wheel/i.test(obj.name || "") && !nodes.some((n) => isAncestor(n, obj))) nodes.push(obj);
   });
-  const box = new THREE.Box3();
   const c = new THREE.Vector3();
-  for (const w of wheels) {
-    w.geometry = w.geometry.clone();
-    w.geometry.computeBoundingBox();
-    box.copy(w.geometry.boundingBox);
+  for (const node of nodes) {
+    const meshes = [];
+    node.traverse((o) => { if (o.isMesh) meshes.push(o); });
+    const box = new THREE.Box3();
+    for (const m of meshes) {
+      m.geometry = m.geometry.clone();
+      m.geometry.computeBoundingBox();
+      const b = m.geometry.boundingBox.clone();
+      if (m !== node) b.applyMatrix4(m.matrix);
+      box.union(b);
+    }
     box.getCenter(c);
     if (c.lengthSq() > 1e-6) {
-      w.geometry.translate(-c.x, -c.y, -c.z);
-      w.position.add(c);
+      for (const m of meshes) {
+        if (m === node) m.geometry.translate(-c.x, -c.y, -c.z);
+        else m.position.sub(c);
+      }
+      // node-local offset → parent space
+      node.position.add(c.clone().applyQuaternion(node.quaternion).multiply(node.scale));
     }
-    w.userData.wheel = true;
-    w.userData.baseRotY = w.rotation.y;
+    node.userData.wheel = true;
+    node.userData.baseRotY = node.rotation.y;
+    for (const m of meshes) m.userData.wheelPart = true;
   }
-  return wheels;
+  return nodes;
+}
+
+function isAncestor(a, b) {
+  for (let x = b.parent; x; x = x.parent) if (x === a) return true;
+  return false;
 }
 
 /** Clone only the materials a tint will touch; everything else stays shared. */
@@ -244,9 +264,10 @@ export function createVehicle(carId, opts = {}) {
 function mergeNpcWheels(root) {
   root.updateMatrixWorld(true);
   const wheels = [];
-  root.traverse((o) => { if (o.isMesh && o.userData.wheel) wheels.push(o); });
+  root.traverse((o) => { if (o.isMesh && (o.userData.wheel || o.userData.wheelPart)) wheels.push(o); });
   if (wheels.length < 2) return;
-  const parent = wheels[0].parent;
+  let parent = wheels[0].parent;
+  while (parent && parent.userData.wheel) parent = parent.parent;
   const inv = new THREE.Matrix4().copy(parent.matrixWorld).invert();
   const byMat = new Map();
   for (const w of wheels) {
@@ -268,6 +289,7 @@ function mergeNpcWheels(root) {
     }
     w.parent.remove(w);
   }
+  root.traverse((o) => { if (o.userData.wheel) o.userData.wheel = false; });
   for (const [mat, parts] of byMat) {
     const merged = mergeGeometries(parts, false);
     if (!merged) continue;

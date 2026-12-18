@@ -94,9 +94,14 @@ export function shared(key, make) {
 /** Generic painted / plastic / metal surface. */
 export function pbr(color, { roughness = 0.7, metalness = 0, snow = 1, wet = 0.55, key = "" } = {}) {
   const hex = new THREE.Color(color).getHex();
-  return shared(`pbr:${hex}:${roughness}:${metalness}:${snow}:${wet}:${key}`, () =>
-    patchWeather(new THREE.MeshStandardMaterial({ color: hex, roughness, metalness }), { snowCover: snow, wetDarken: wet })
-  );
+  return shared(`pbr:${hex}:${roughness}:${metalness}:${snow}:${wet}:${key}`, () => {
+    const m = patchWeather(new THREE.MeshStandardMaterial({ color: hex, roughness, metalness }), { snowCover: snow, wetDarken: wet });
+    // Quantise into two families (dielectric / metal) so a tile's props share one draw each
+    const metal = metalness > 0.3;
+    m.userData.family = metal ? "flat:metal" : "flat:diel";
+    m.userData.familyParams = metal ? { roughness: 0.42, metalness: 0.65, snow: 1, wet: 0.55 } : { roughness: 0.72, metalness: 0, snow: 1, wet: 0.55 };
+    return m;
+  });
 }
 
 /** Self-lit (unaffected by scene lights). intensity > 1 blooms. `night` scales with lights-on. */
@@ -116,6 +121,7 @@ export function glow(color, intensity = 2.5, { night = false, transparent = fals
       m.userData.nightBase = m.color.clone();
       nightGlows.add(m);
     }
+    if (!transparent && !additive) m.userData.family = `glow:${night ? 1 : 0}`;
     return m;
   });
 }
@@ -236,6 +242,7 @@ export function decalMat(kind, color, opacity = 1) {
     });
     m.userData.decalKind = kind;
     m.userData.baseOpacity = opacity;
+    m.userData.family = `decal:${kind}:${opacity}`;
     decals.add(m);
     return m;
   });
@@ -254,6 +261,42 @@ export function updateDecals({ lights = 1, wet = 0 } = {}) {
     else if (k === "beam") { m.opacity = base * lights; m.visible = lights > 0.12; }
     else m.opacity = base;
   }
+}
+
+// ---------------------------------------------------------------- vertex-colour families
+/** Shared vertex-coloured stand-in for a material family (one program, one draw per tile). */
+function familyMaterial(src) {
+  const fam = src.userData.family;
+  return shared(`family:${fam}`, () => {
+    let m;
+    if (fam.startsWith("flat:")) {
+      const p = src.userData.familyParams;
+      m = patchWeather(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: p.roughness, metalness: p.metalness, vertexColors: true }), { snowCover: p.snow, wetDarken: p.wet });
+    } else if (fam.startsWith("glow:")) {
+      m = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, fog: true });
+      if (fam === "glow:1") {
+        m.userData.nightBase = new THREE.Color(1, 1, 1);
+        nightGlows.add(m);
+        m.color.copy(m.userData.nightBase).multiplyScalar(0.12 + 0.88 * worldUniforms.uLights.value);
+      }
+    } else {
+      m = src.clone();
+      m.color.set(0xffffff);
+      m.vertexColors = true;
+      m.userData = { ...src.userData };
+      decals.add(m);
+      m.opacity = src.opacity;
+      m.visible = src.visible;
+    }
+    m.userData.isFamily = true;
+    return m;
+  });
+}
+
+/** Colour a material contributes as a vertex attribute (HDR for glows). */
+function familyColor(mat) {
+  if (mat.userData.nightBase) return mat.userData.nightBase;
+  return mat.color;
 }
 
 // ---------------------------------------------------------------- geometry helpers
@@ -302,14 +345,16 @@ export function mergeStatic(root, opts = {}) {
     if (ud.keep || ud.isRoad || ud.isCurb || ud.isTaperGround) continue;
     const flags = Object.keys(ud).filter((k) => k !== "isLaneMark" && k !== "castShadow");
     if (flags.length) continue;
-    const key = `${child.material.uuid}|${ud.isLaneMark ? "lane" : "s"}|${child.castShadow ? 1 : 0}`;
+    const fam = child.material.userData?.family;
+    const key = `${fam ? "fam:" + fam : child.material.uuid}|${ud.isLaneMark ? "lane" : "s"}|${child.castShadow ? 1 : 0}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(child);
     removable.push(child);
   }
   let after = 0;
   for (const [key, meshes] of groups) {
-    if (meshes.length < 2) { after += meshes.length; continue; }
+    if (meshes.length < 2 && !key.startsWith("fam:")) { after += meshes.length; continue; }
+    const isFam = key.startsWith("fam:");
     const geos = [];
     for (const m of meshes) {
       m.updateMatrix();
@@ -321,6 +366,14 @@ export function mergeStatic(root, opts = {}) {
       if (!g.attributes.uv) {
         g.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
       }
+      if (!g.attributes.normal) g.computeVertexNormals();
+      if (isFam) {
+        const c = familyColor(m.material);
+        const n = g.attributes.position.count;
+        const arr = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
+        g.setAttribute("color", new THREE.BufferAttribute(arr, 3));
+      }
       g.applyMatrix4(m.matrix);
       geos.push(g);
     }
@@ -331,7 +384,8 @@ export function mergeStatic(root, opts = {}) {
       root.remove(m);
       m.geometry.dispose();
     }
-    const mesh = new THREE.Mesh(merged, meshes[0].material);
+    const mesh = new THREE.Mesh(merged, isFam ? familyMaterial(meshes[0].material) : meshes[0].material);
+    mesh.renderOrder = meshes[0].renderOrder;
     mesh.castShadow = key.endsWith("|1") && opts.shadows !== false;
     mesh.receiveShadow = true;
     if (meshes[0].userData.isLaneMark) mesh.userData.isLaneMark = true;
