@@ -2928,12 +2928,13 @@ function spawnMenuCrewAtDoor() {
   const door = bankDoorWorld();
   for (let i = 0; i < 2; i++) {
     const crew = makeCrewMember({
-      coat: i === 0 ? NES.black : NES.navy,
-      bag: i === 0 ? NES.yellow : NES.orange,
-      hat: i === 0 ? NES.red : NES.black,
+      coat: i === 0 ? 0x15171c : 0x1c2433,
+      bag: i === 0 ? 0x2a3a24 : 0x3a2a1c,
+      hat: i === 0 ? 0x8a1020 : 0x1a1a1a,
+      seed: i * 7 + 3,
     });
     // Idle just outside the doors, street-facing so the menu cam reads them
-    crew.position.set(door.x + 0.55 + 0.22 * i, 0, door.z - 0.1 + 0.55 * i);
+    crew.position.set(door.x + 0.7 + 0.5 * i, 0, door.z - 0.4 + 1.0 * i);
     crew.rotation.y = -0.55 + i * 0.2;
     crew.visible = true;
     relight(crew);
