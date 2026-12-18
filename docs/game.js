@@ -69,6 +69,7 @@ import { unlock as unlockAchievement, achievementCount } from "./js/achievements
 import { createGfx } from "./js/gfx/renderer.js?v=200";
 import { createAtmosphere, rollConditions } from "./js/gfx/atmosphere.js?v=200";
 import { createParticles } from "./js/gfx/particles.js?v=200";
+import { createCrowd } from "./js/gfx/crowd.js?v=200";
 import { getTextures } from "./js/gfx/textures.js?v=200";
 import { pbr, updateDecals } from "./js/gfx/materials.js?v=200";
 
@@ -625,6 +626,22 @@ const sky = atmo.sky;
 const particles = createParticles(scene, camera, getTextures());
 particles.setBudget(gfx.profile);
 gfx.onTierChange((p) => particles.setBudget(p));
+/** Sidewalk band (|x| range) for pedestrians at world z, or null where nobody should walk. */
+function sidewalkAt(z) {
+  const seg = getSegmentAt(z);
+  if (!seg || !seg.visible) return null;
+  const biome = seg.userData.layoutBiome || seg.userData.biome;
+  if (biome === "highway" || seg.userData.biome === "highway") return null;
+  if (seg.userData.intersection && Math.abs(z - seg.position.z) < 6.5) return null; // don't stroll across the junction
+  if (seg.userData.turnOffer && Math.abs(z - seg.position.z) < 5.5) return null;
+  const half = (seg.userData.layoutWidth || seg.userData.baseWidth || 16) / 2;
+  if (biome === "rural") return { inner: half + 0.6, outer: half + 2.0 };
+  if (seg.userData.district === "industrial") return { inner: half + 0.9, outer: half + 2.7 };
+  return { inner: half + 0.9, outer: half + 3.1 };
+}
+const crowd = createCrowd(scene, { sidewalkAt });
+crowd.setBudget(gfx.profile);
+gfx.onTierChange((p) => crowd.setBudget(p));
 atmo.onThunder = (dist) => {
   thunder(dist);
   if (dist < 0.3) playSfx("thunderClose");
@@ -661,6 +678,7 @@ function applyConditions(seed) {
     wind: runConditions.weather === "storm" ? 0.8 : runConditions.weather === "snow" ? 0.25 : 0.1,
   });
   particles.setRainColor(atmo.lightsOn > 0.5 ? 0x9fb6d0 : 0xc8d4e0, atmo.lightsOn > 0.5 ? 0.9 : 0.55);
+  crowd.setWeather({ umbrellas: runConditions.weather === "rain" || runConditions.weather === "storm" || runConditions.weather === "snow" });
   setAmbience({ weather: runConditions.weather, timeOfDay: runConditions.timeOfDay, intensity01: runConditions.intensity ?? 1 });
   setMusicSeed(seed >>> 0);
   updatePlayerHeadlight();
@@ -2842,6 +2860,7 @@ function setupMenuScene() {
   }
 
   spawnBankLandmark();
+  crowd.reset(0);
   spawnMenuCrewAtDoor();
   spawnMenuLoot();
   spawnCurbDecoCars();
@@ -3153,6 +3172,7 @@ function startRun(opts = {}) {
     resetRunState();
     syncPlayerCar();
     for (let i = 0; i < 10; i++) spawnSegment();
+    crowd.reset(0);
     spawnCurbDecoCars();
 
     showPanel("hud");
@@ -4563,6 +4583,7 @@ function updateFrameFx(dt) {
   _focus.set(player.position.x, 0, player.position.z);
   atmo.update(dt, { focus: _focus, biome: activeBiome });
   particles.update(dt, { speed: driving ? speed : 0, focus: _focus });
+  crowd.update(dt, { playerZ: player.position.z, playerX: player.position.x, speed: driving ? speed : 0 });
 
   // Player headlight spot rides the car
   if (playerSpot && playerSpot.visible) {
@@ -5514,7 +5535,7 @@ window.__endlessChase = {
   debugSpawnRoadblock: () => spawnRoadblock(),
   /** QA: freeze the sim + HUD writes without opening the pause menu. */
   debugFreeze: (on = true) => { paused = !!on; if (!on) last = performance.now(); return paused; },
-  debugParticles: () => particles.debug(),
+  debugParticles: () => ({ ...particles.debug(), crowd: crowd.count }),
   debugLastCrash: () => lastCrashTrace,
   debugCrash: () => { const t = activeTraffic.find((c) => !c.userData.police && Math.abs(c.position.z - playerZ) < 60) || null; if (t) { t.position.z = playerZ + 1.5; t.position.x = laneX + 0.4; } crash(t); return !!t; },
   debugScrape: () => { const t = activeTraffic.find((c) => !c.userData.police) || null; if (!t) return false; t.position.set(laneX - 1.1, 0, playerZ + 0.5); scrapeCar(t); return playerDamage; },
