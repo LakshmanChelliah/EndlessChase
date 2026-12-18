@@ -4204,6 +4204,7 @@ requestAnimationFrame(tick);
 
 window.__endlessChase = {
   startRun,
+  getRenderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? 0 }),
   setupMenuScene,
   beginBiomeTransition,
   getSave: () => ({
