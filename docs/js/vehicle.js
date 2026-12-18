@@ -258,44 +258,64 @@ export function createVehicle(carId, opts = {}) {
 }
 
 /**
- * Traffic LOD: bake the four wheels into one static mesh per material (−6 draw calls/car).
- * From the high chase cam NPC wheel spin is invisible under motion blur anyway.
+ * Traffic LOD: merge each axle's two wheels into one mesh per material, pivoted on the axle
+ * line, so traffic wheels still spin for ~4 draws instead of 8. (No per-wheel steer on NPCs.)
  */
 function mergeNpcWheels(root) {
   root.updateMatrixWorld(true);
-  const wheels = [];
-  root.traverse((o) => { if (o.isMesh && (o.userData.wheel || o.userData.wheelPart)) wheels.push(o); });
-  if (wheels.length < 2) return;
-  let parent = wheels[0].parent;
-  while (parent && parent.userData.wheel) parent = parent.parent;
+  const nodes = [];
+  root.traverse((o) => { if (o.userData.wheel) nodes.push(o); });
+  if (nodes.length < 2) return;
+  const parent = nodes[0].parent;
   const inv = new THREE.Matrix4().copy(parent.matrixWorld).invert();
-  const byMat = new Map();
-  for (const w of wheels) {
-    const mats = Array.isArray(w.material) ? w.material : [w.material];
-    const m = new THREE.Matrix4().multiplyMatrices(inv, w.matrixWorld);
-    const g = w.geometry.index ? w.geometry.toNonIndexed() : w.geometry.clone();
-    g.applyMatrix4(m);
-    const groups = g.groups.length ? g.groups : [{ start: 0, count: g.attributes.position.count, materialIndex: 0 }];
-    for (const grp of groups) {
-      const mat = mats[grp.materialIndex ?? 0];
-      const part = new THREE.BufferGeometry();
-      for (const name of ["position", "normal", "uv"]) {
-        const a = g.attributes[name];
-        if (!a) continue;
-        part.setAttribute(name, new THREE.BufferAttribute(a.array.slice(grp.start * a.itemSize, (grp.start + grp.count) * a.itemSize), a.itemSize));
-      }
-      if (!byMat.has(mat)) byMat.set(mat, []);
-      byMat.get(mat).push(part);
+  // Group by axle (z position in the shared parent's space)
+  const centers = nodes.map((n) => n.position.clone());
+  const zs = centers.map((c) => c.z);
+  const mid = (Math.max(...zs) + Math.min(...zs)) / 2;
+  for (const front of [true, false]) {
+    const idx = nodes.map((_, i) => i).filter((i) => (zs[i] > mid) === front);
+    if (!idx.length) continue;
+    const axleC = new THREE.Vector3();
+    idx.forEach((i) => axleC.add(centers[i]));
+    axleC.divideScalar(idx.length);
+    const toAxle = new THREE.Matrix4().makeTranslation(-axleC.x, -axleC.y, -axleC.z);
+    const byMat = new Map();
+    for (const i of idx) {
+      nodes[i].traverse((w) => {
+        if (!w.isMesh) return;
+        const mats = Array.isArray(w.material) ? w.material : [w.material];
+        const m = new THREE.Matrix4().multiplyMatrices(toAxle, new THREE.Matrix4().multiplyMatrices(inv, w.matrixWorld));
+        const g = w.geometry.index ? w.geometry.toNonIndexed() : w.geometry.clone();
+        g.applyMatrix4(m);
+        const groups = g.groups.length ? g.groups : [{ start: 0, count: g.attributes.position.count, materialIndex: 0 }];
+        for (const grp of groups) {
+          const mat = mats[grp.materialIndex ?? 0];
+          const part = new THREE.BufferGeometry();
+          for (const name of ["position", "normal", "uv"]) {
+            const at = g.attributes[name];
+            if (!at) continue;
+            part.setAttribute(name, new THREE.BufferAttribute(at.array.slice(grp.start * at.itemSize, (grp.start + grp.count) * at.itemSize), at.itemSize));
+          }
+          if (!byMat.has(mat)) byMat.set(mat, []);
+          byMat.get(mat).push(part);
+        }
+      });
+      nodes[i].parent.remove(nodes[i]);
     }
-    w.parent.remove(w);
-  }
-  root.traverse((o) => { if (o.userData.wheel) o.userData.wheel = false; });
-  for (const [mat, parts] of byMat) {
-    const merged = mergeGeometries(parts, false);
-    if (!merged) continue;
-    const mesh = new THREE.Mesh(merged, mat);
-    mesh.castShadow = true;
-    parent.add(mesh);
+    const axle = new THREE.Group();
+    axle.name = front ? "axleFront" : "axleRear";
+    axle.position.copy(axleC);
+    for (const [mat, parts] of byMat) {
+      const merged = mergeGeometries(parts, false);
+      if (!merged) continue;
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.castShadow = true;
+      axle.add(mesh);
+    }
+    axle.userData.wheel = true;
+    axle.userData.noSteer = true;
+    axle.userData.baseRotY = 0;
+    parent.add(axle);
   }
 }
 
@@ -397,7 +417,7 @@ export function animateVehicle(root, s) {
   for (const w of ud.wheels) {
     w.spin = (w.spin + spinRate * dt) % (Math.PI * 2);
     w.mesh.rotation.x = w.spin;
-    if (w.front) w.mesh.rotation.y = (w.mesh.userData.baseRotY || 0) + (s.steer || 0) * 0.45;
+    if (w.front && !w.mesh.userData.noSteer) w.mesh.rotation.y = (w.mesh.userData.baseRotY || 0) + (s.steer || 0) * 0.45;
   }
   const body = ud.body;
   if (!body) return;

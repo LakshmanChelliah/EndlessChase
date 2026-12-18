@@ -985,6 +985,8 @@ function stampSegmentDefaults(seg) {
 }
 
 function returnObstacle(o) {
+  o.rotation.set(0, 0, 0);
+  o.position.y = 0;
   if (o.userData.kind === "roadblockCar") { o.userData.kind = "car"; o.userData.roadblock = false; returnTrafficCar(o); return; }
   if (o.userData.kind === "barricade") barricadePool.return(o);
   else if (o.userData.kind === "dust") dustPool.return(o);
@@ -2608,10 +2610,59 @@ function endRun(reason, { quiet = false } = {}) {
   updateHeatVignette();
 }
 
+// ---------- Progressive damage (scrapes dent the body; heavy damage smokes) ----------
+let playerDamage = 0;
+function dentPlayer(sideX, localZ) {
+  const body = player.userData.body;
+  if (!body) return;
+  body.updateMatrixWorld(true);
+  const hit = new THREE.Vector3(sideX * 1.0, 0.65, localZ);
+  player.localToWorld(hit);
+  body.traverse((m) => {
+    if (!m.isMesh || m.userData.wheelPart || m.userData.wheel) return;
+    if (!m.userData.ownGeometry) { m.geometry = m.geometry.clone(); m.userData.ownGeometry = true; }
+    const pos = m.geometry.attributes.position;
+    const inv = new THREE.Matrix4().copy(m.matrixWorld).invert();
+    const hl = hit.clone().applyMatrix4(inv);
+    const sc = new THREE.Vector3().setFromMatrixScale(m.matrixWorld);
+    const radius = 0.95 / Math.max(1e-3, sc.x);
+    const depth = 0.13 / Math.max(1e-3, sc.x);
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      const d = v.distanceTo(hl);
+      if (d > radius) continue;
+      const f = 1 - d / radius;
+      v.x -= Math.sign(hl.x || sideX) * depth * f * f * (0.7 + 0.6 * Math.random());
+      v.y -= depth * 0.25 * f * Math.random();
+      pos.setXYZ(i, v.x, v.y, v.z);
+    }
+    pos.needsUpdate = true;
+    m.geometry.computeVertexNormals();
+  });
+}
+function updateDamageFx(dt) {
+  if (playerDamage < 2 || !(running && alive)) return;
+  if (Math.random() < dt * (playerDamage >= 3 ? 9 : 4)) {
+    _tmpW.set((Math.random() - 0.5) * 0.6, 0.9, 1.3);
+    player.localToWorld(_tmpW);
+    particles.puff(_tmpW.x, _tmpW.y, _tmpW.z, { size: 0.9, life: 0.9, alpha: playerDamage >= 3 ? 0.45 : 0.28, color: 0x3a3a3e, vy: 1.2, vz: -speed * 0.35 });
+  }
+  if (playerDamage >= 3 && Math.random() < dt * 2) {
+    _tmpW.set((Math.random() - 0.5) * 1.4, 0.25, -1.6);
+    player.localToWorld(_tmpW);
+    particles.sparks(_tmpW.x, _tmpW.y, _tmpW.z, 2, 0);
+  }
+}
+
 /** Side-swipe: sparks, shove, speed loss and some heat — the run survives. */
 function scrapeCar(t) {
   t.userData.scraped = true;
   const side = Math.sign(laneX - t.position.x) || 1;
+  playerDamage = Math.min(3, playerDamage + 1);
+  // dent the side that touched (player-local: +x is the car's left)
+  const localSide = -side;
+  dentPlayer(localSide, THREE.MathUtils.clamp((t.position.z - playerZ) * 0.5, -1.4, 1.4));
   laneVel += side * 6;
   speed *= 0.82;
   heat = Math.min(99, heat + 6);
@@ -2627,39 +2678,107 @@ function scrapeCar(t) {
   setTimeout(() => { if (alive) award("scrape"); }, 1500);
 }
 
-/** Crash camera: a beat of slow-motion orbit before the game-over card. */
+/**
+ * Crash: the car becomes a rigid body for ~1.2 s — impulse from the hit, tumble, gravity,
+ * ground bounces with friction — while the struck car/obstacle is knocked away and the camera
+ * swings around in slow motion. Then the game-over card.
+ */
 let crashSeq = null;
-function crash() { beginCrashSeq("wreck"); }
-function bust() { beginCrashSeq("bust"); }
+function crash(other = null) { beginCrashSeq("wreck", other); }
+function bust() { beginCrashSeq("bust", pursuit); }
 let lastCrashTrace = "";
-function beginCrashSeq(reason) {
+
+const CAR_CY = 0.62; // body centre height used as the tumble pivot
+function makeBody(obj, { v, w, cy = CAR_CY }) {
+  const q = obj.quaternion.clone();
+  const c = new THREE.Vector3(obj.position.x, obj.position.y + cy, obj.position.z);
+  return { obj, c, v: v.clone(), w: w.clone(), q, cy, rest: false };
+}
+const _dq = new THREE.Quaternion();
+const _wv = new THREE.Vector3();
+const _off = new THREE.Vector3();
+function stepBody(b, dt) {
+  if (b.rest) return;
+  b.v.y -= 24 * dt;
+  b.c.addScaledVector(b.v, dt);
+  // integrate angular velocity (world space)
+  const wl = b.w.length();
+  if (wl > 1e-4) {
+    _dq.setFromAxisAngle(_wv.copy(b.w).divideScalar(wl), wl * dt);
+    b.q.premultiply(_dq).normalize();
+  }
+  // ground contact: a car-ish ellipsoid → lowest point depends on how tipped it is
+  _off.set(0, 1, 0).applyQuaternion(b.q);
+  const minY = 0.38 + 0.42 * Math.abs(_off.y);
+  if (b.c.y < minY) {
+    b.c.y = minY;
+    if (b.v.y < 0) b.v.y = -b.v.y * 0.32;
+    b.v.x *= 0.82; b.v.z *= 0.82;
+    b.w.multiplyScalar(0.78);
+    if (Math.abs(b.v.y) < 0.6 && b.v.length() < 1.2 && b.w.length() < 0.8) b.rest = true;
+  }
+  b.obj.quaternion.copy(b.q);
+  // keep the body centre (not the wheel-base origin) as the rotation pivot
+  _off.set(0, b.cy, 0).applyQuaternion(b.q);
+  b.obj.position.set(b.c.x - _off.x, b.c.y - _off.y, b.c.z - _off.z);
+}
+
+function beginCrashSeq(reason, other = null) {
   if (crashSeq || !alive) return;
   lastCrashTrace = reason + " " + (new Error().stack || "").split("\n").slice(2, 5).join(" | ");
   if (getSettings().reduceMotion) { endRun(reason); return; }
-  crashSeq = { reason, t: 0, dur: reason === "bust" ? 0.8 : 0.95, yaw0: player.rotation.y, spin: (Math.random() < 0.5 ? -1 : 1) * (reason === "bust" ? 0.2 : 1.1) };
+  const fwd = Math.max(6, speed);
+  const ox = other ? other.position.x : laneX + (Math.random() - 0.5);
+  const side = Math.sign(laneX - ox) || (Math.random() < 0.5 ? -1 : 1);
+  const head = other ? Math.abs(other.position.x - laneX) < 0.9 : true;
+  const bodies = [];
+  if (reason === "wreck") {
+    const hard = Math.min(1, fwd / 25);
+    bodies.push(makeBody(player, {
+      v: new THREE.Vector3(side * (head ? 2.5 : 6) * hard, (head ? 5.5 : 3.2) * hard + 1, fwd * (head ? 0.25 : 0.55)),
+      w: new THREE.Vector3((head ? -4.5 : 1.2) * hard, side * (2 + Math.random() * 2.5), side * (head ? 1.2 : 5.5) * hard),
+    }));
+    if (other && other.isObject3D && other.userData.kind !== "cone" && other.userData.kind !== "barricade") {
+      bodies.push(makeBody(other, {
+        v: new THREE.Vector3(-side * 3.5, 1.5, fwd * 0.6 * (other.userData.dir === -1 ? -0.3 : 1)),
+        w: new THREE.Vector3(Math.random() - 0.5, -side * 2.4, -side * 1.6),
+      }));
+    } else if (other && other.isObject3D) {
+      // cones / barricades go flying
+      bodies.push(makeBody(other, { v: new THREE.Vector3(-side * 2 + (Math.random() - 0.5) * 3, 6, fwd * 0.9), w: new THREE.Vector3(8, 4, 6), cy: 0.4 }));
+    }
+    particles.debris(player.position.x, 0.6, player.position.z + 1.6, 14, { vz: fwd * 0.5 });
+  } else {
+    // Bust: the cop noses you sideways and you slide to a stop
+    bodies.push(makeBody(player, { v: new THREE.Vector3(side * 2, 0, fwd * 0.45), w: new THREE.Vector3(0, side * 1.4, 0) }));
+  }
+  crashSeq = { reason, t: 0, dur: reason === "bust" ? 0.85 : 1.25, bodies, camAng: 0 };
+  ui.setCinematic?.(true);
   running = false;
   playSfx(reason === "bust" ? "arrested" : "impactHeavy");
   stopDrivingAudio({ stinger: null });
-  duck(0.7, 1.2);
+  duck(0.7, 1.4);
   gfx.flash(reason === "bust" ? 0.45 : 0.7, reason === "bust" ? 0x6a8cff : 0xffd0b0);
   triggerShake(reason === "bust" ? 0.35 : 0.6, 0.35);
-  particles.sparks(player.position.x, 0.6, player.position.z + 1.6, 22, 0);
-  for (let i = 0; i < 6; i++) particles.puff(player.position.x + (Math.random() - 0.5), 0.5, player.position.z + 1, { size: 1.6, life: 1.4, alpha: 0.45, color: 0x8a8a90, vy: 1.2 });
+  particles.sparks(player.position.x, 0.6, player.position.z + 1.6, 26, side);
+  for (let i = 0; i < 6; i++) particles.puff(player.position.x + (Math.random() - 0.5), 0.5, player.position.z + 1, { size: 1.6, life: 1.6, alpha: 0.45, color: 0x8a8a90, vy: 1.2 });
   ui.flashDamage?.();
   ui.haptic?.(reason === "bust" ? [40, 60, 40] : [90]);
 }
+
 function updateCrashSeq(dt) {
   const c = crashSeq;
   c.t += dt;
   const k = Math.min(1, c.t / c.dur);
   const e = 1 - Math.pow(1 - k, 3);
-  // Car skids sideways a touch; camera swings around and drops lower
-  player.rotation.y = c.yaw0 + c.spin * e;
-  player.position.z += (1 - e) * 6 * dt;
-  const ang = -0.9 * e;
-  const r = 13 - 4 * e;
-  camera.position.set(player.position.x + Math.sin(ang) * r, 8.4 - 3.2 * e, player.position.z - Math.cos(ang) * r);
-  setCameraLook(player.position.x, 0.8, player.position.z + 2 * (1 - e));
+  for (const b of c.bodies) stepBody(b, dt);
+  const focus = c.bodies[0].c;
+  if (Math.random() < dt * 14) particles.puff(focus.x, focus.y, focus.z, { size: 1.3, life: 1.2, alpha: 0.35, color: 0x6a6a70, vy: 1.4 });
+  // Camera: swing round and drop toward the wreck (slow-mo handled by the caller)
+  const ang = -0.95 * e;
+  const r = 13 - 4.5 * e;
+  camera.position.set(focus.x + Math.sin(ang) * r, 8.4 - 3.6 * e, focus.z - Math.cos(ang) * r);
+  setCameraLook(focus.x, Math.max(0.6, focus.y * 0.8), focus.z + 1.5 * (1 - e));
   if (k >= 1) {
     crashSeq = null;
     running = false;
@@ -3011,6 +3130,7 @@ function resetRunState() {
   sirenOpeningT = 0;
   sirenSmoothVol = 0;
   nosCharge = 0.35;
+  playerDamage = 0;
   heliExposure = 0;
   weatherDistStart = 0;
   camRoll = 0;
@@ -3131,6 +3251,7 @@ function prepareRunFromMenu() {
   coachQueue = [];
   coachActive = false;
   nosCharge = 0.35;
+  playerDamage = 0;
   heliExposure = 0;
   weatherDistStart = 0;
   camRoll = 0;
@@ -4119,7 +4240,7 @@ function updateChasers(dt) {
         c.position.x = THREE.MathUtils.damp(c.position.x, u.ram.toX, 9, dt);
         if (Math.abs(c.position.z - playerZ) < 2.4 && Math.abs(c.position.x - player.position.x) < 1.45) {
           runExtras.rams++;
-          crash();
+          crash(c);
           return;
         }
         if (u.ram.t <= 0) { u.ram.phase = "recover"; u.ram.t = 0.6; }
@@ -4465,6 +4586,7 @@ function updateFrameFx(dt) {
     lateral: driving ? -laneVel * (0.6 + speed / top) : 0,
     rough: activeBiome === "rural" ? 0.008 : 0.004,
   });
+  for (const x of activeCross) animateVehicle(x, { dt, speed: Math.abs(x.userData.vx || 0), steer: 0, accel: 0, lateral: 0 });
   for (const c of activeChasers) animateVehicle(c, { dt, speed: c.userData.speed || 0, steer: 0, accel: 0, lateral: 0 });
   for (const t of activeTraffic) {
     animateVehicle(t, { dt, speed: t.userData.speed || 0, steer: t.userData.mergeActive ? 0.25 * Math.sign((t.userData.mergeX ?? t.position.x) - t.position.x) : 0, accel: 0, lateral: 0 });
@@ -4493,6 +4615,7 @@ function updateFrameFx(dt) {
     }
   }
 
+  updateDamageFx(dt);
   // Idle exhaust pop is a title-screen flourish only
   if (exhaustFlicker && (running || intro)) exhaustFlicker.visible = false;
 
@@ -5042,7 +5165,7 @@ function tick(now) {
         if (dodging && !t.userData.scraped) {
           scrapeCar(t);
         } else if (!t.userData.scraped || Math.abs(t.position.x - laneX) < 0.95) {
-          crash();
+          crash(t);
           break;
         }
       }
@@ -5115,7 +5238,7 @@ function tick(now) {
         continue;
       }
       if (!gasVisit && Math.abs(t.position.z - playerZ) < 2.5 && Math.abs(t.position.x - laneX) < 2.0) {
-        crash();
+        crash(t);
         break;
       }
       // Near-miss: graze cross traffic (crash path above already exited on hit)
@@ -5170,7 +5293,7 @@ function tick(now) {
       const hx = o.userData.hitHalfX || 0.5;
       const hz = o.userData.hitHalfZ || 0.5;
       if (Math.abs(o.position.z - playerZ) < hz + 1.1 && Math.abs(o.position.x - laneX) < hx + 0.7) {
-        crash();
+        crash(o);
         break;
       }
     }
@@ -5203,7 +5326,7 @@ function tick(now) {
       hideStationFloat();
     }
   } else if (crashSeq) {
-    updateCrashSeq(dt * 0.45 + dt * 0.55 * Math.min(1, crashSeq.t * 1.5));
+    updateCrashSeq(dt * (0.35 + 0.65 * Math.min(1, crashSeq.t * 1.2)));
   } else if (boarding) {
     updateBoarding(dt);
     updateTireDust(dt);
@@ -5392,6 +5515,8 @@ window.__endlessChase = {
   debugFreeze: (on = true) => { paused = !!on; if (!on) last = performance.now(); return paused; },
   debugParticles: () => particles.debug(),
   debugLastCrash: () => lastCrashTrace,
+  debugCrash: () => { const t = activeTraffic.find((c) => !c.userData.police && Math.abs(c.position.z - playerZ) < 60) || null; if (t) { t.position.z = playerZ + 1.5; t.position.x = laneX + 0.4; } crash(t); return !!t; },
+  debugScrape: () => { const t = activeTraffic.find((c) => !c.userData.police) || null; if (!t) return false; t.position.set(laneX - 1.1, 0, playerZ + 0.5); scrapeCar(t); return playerDamage; },
   debugClearCivilians: () => { for (let i = activeTraffic.length - 1; i >= 0; i--) { const t = activeTraffic[i]; if (t.userData.police) continue; activeTraffic.splice(i, 1); returnTrafficCar(t); } while (activeCross.length) returnCross(activeCross.pop()); },
   _scene: () => scene,
   _gfx: () => gfx,

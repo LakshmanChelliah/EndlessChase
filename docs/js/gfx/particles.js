@@ -169,6 +169,13 @@ export function createParticles(scene, camera, textures) {
   const _s = new THREE.Vector3(1, 1, 1);
   const _up = new THREE.Vector3(0, 1, 0);
 
+  // ---- Debris chunks
+  const chunks = [];
+  const chunkGeo = new THREE.BoxGeometry(0.16, 0.05, 0.12);
+  const glassGeo = new THREE.TetrahedronGeometry(0.07);
+  const chunkMat = new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.5, metalness: 0.6 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0xbfe0ff, roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.75 });
+
   const budget = { rain: 2400, snow: 1500 };
   const wx = { rain: 0, snow: 0, wind: 0 };
 
@@ -234,6 +241,22 @@ export function createParticles(scene, camera, textures) {
         const sz = 0.18 * (s.life / s.max);
         s.sprite.scale.set(sz, sz, 1);
       }
+      for (let i = chunks.length - 1; i >= 0; i--) {
+        const c = chunks[i];
+        c.life -= dt;
+        if (c.life <= 0) { scene.remove(c.mesh); chunks.splice(i, 1); continue; }
+        c.v.y -= 22 * dt;
+        c.mesh.position.addScaledVector(c.v, dt);
+        if (c.mesh.position.y < 0.03) {
+          c.mesh.position.y = 0.03;
+          c.v.y = -c.v.y * 0.35;
+          c.v.x *= 0.6; c.v.z *= 0.6;
+          c.w.multiplyScalar(0.5);
+        }
+        c.mesh.rotation.x += c.w.x * dt;
+        c.mesh.rotation.y += c.w.y * dt;
+        c.mesh.rotation.z += c.w.z * dt;
+      }
       // Fade skid marks far behind (cheap: hide by count only, they scroll away with the world)
       if (focus) {
         skidMat.opacity = 0.85;
@@ -264,6 +287,24 @@ export function createParticles(scene, camera, textures) {
         });
       }
     },
+    /** Crash debris: small chunks of body/glass on ballistic arcs that bounce and settle. */
+    debris(x, y, z, n = 12, { vz = 0 } = {}) {
+      for (let i = 0; i < n; i++) {
+        if (chunks.length > 48) { const old = chunks.shift(); scene.remove(old.mesh); }
+        const glass = i % 3 === 0;
+        const mesh = new THREE.Mesh(glass ? glassGeo : chunkGeo, glass ? glassMat : chunkMat);
+        mesh.position.set(x + (Math.random() - 0.5) * 1.2, y, z + (Math.random() - 0.5));
+        const s = 0.5 + Math.random() * 0.9;
+        mesh.scale.set(s, s, s);
+        mesh.castShadow = true;
+        scene.add(mesh);
+        chunks.push({
+          mesh, life: 2.2,
+          v: new THREE.Vector3((Math.random() - 0.5) * 7, 2 + Math.random() * 5, vz * (0.4 + Math.random() * 0.6)),
+          w: new THREE.Vector3(Math.random() * 12, Math.random() * 12, Math.random() * 12),
+        });
+      }
+    },
     skid(x, z, yaw = 0) {
       if (skidBudget <= 0) return;
       _p.set(x, 0.022, z);
@@ -281,6 +322,8 @@ export function createParticles(scene, camera, textures) {
       puffs.length = 0;
       for (const s of sparks) scene.remove(s.sprite);
       sparks.length = 0;
+      for (const c of chunks) scene.remove(c.mesh);
+      chunks.length = 0;
       skidMesh.count = 0;
       skidHead = 0;
     },

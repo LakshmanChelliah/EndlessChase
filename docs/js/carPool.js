@@ -22,6 +22,9 @@ const crossFree = [];
  */
 export function resetTrafficRoleFlags(car) {
   const u = car.userData;
+  // Crash physics may have tumbled this car — stand it back on its wheels
+  car.rotation.set(0, car.rotation.y, 0);
+  car.position.y = 0;
   u.curbParked = false;
   u.openingChase = false;
   u.gasThreat = false;
