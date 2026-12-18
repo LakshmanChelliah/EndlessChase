@@ -186,7 +186,8 @@ ok(startA.a === "loadoutStart" && startA.p.carId === "coupe" && startA.p.daily =
 ok(!(await visible("#panel-loadout")), "loadout closed after start");
 
 // ---------------- HUD (real run behind it) ----------------
-await page.click("#btn-play");
+// This test owns the UI action handler, so start the run directly (Start Engine opens the loadout).
+await page.evaluate(() => { window.__ui.closeLoadout?.(); window.__endlessChase.startRun({ instant: true }); });
 // game.js is being reworked in parallel: use the real run when it starts, otherwise stage the HUD
 const realRun = await page.waitForFunction(() => window.__endlessChase?.getState()?.running === true, null, { timeout: 15000 })
   .then(() => true).catch(() => false);
@@ -232,9 +233,13 @@ ok(hudCheck.sign && /HIGHWAY 400|Highway 400/i.test(hudCheck.signText) && /400 m
 ok(hudCheck.combo && hudCheck.lanes === 5 && hudCheck.cur === 1 && hudCheck.threatsOn === 3, "combo, lanes, threats", hudCheck);
 ok(hudCheck.hint && hudCheck.hintKey === "→" && hudCheck.toasts === 2, "keyboard hint glyph + toasts", hudCheck);
 
-// Diffing: an identical update must not touch the DOM
+// Diffing: an identical update must not touch the DOM (freeze the live game so only this test writes)
+await page.evaluate(() => window.__endlessChase.debugFreeze?.(true));
 const mutations = await page.evaluate(async (st) => {
   const ui = window.__ui;
+  // Prime once: the live game wrote its own state last frame
+  ui.updateHud({ ...st, combo: { ...st.combo, t01: 0.5 }, heat01: undefined, pursuer: undefined });
+  await new Promise((r) => setTimeout(r, 60));
   const targets = ["hud-route", "hud-combo", "hud-lanes", "hud-boost-gauge", "hud-hint"].map((id) => document.getElementById(id));
   let n = 0;
   const mo = new MutationObserver((l) => { n += l.length; });
@@ -245,6 +250,7 @@ const mutations = await page.evaluate(async (st) => {
   return n;
 }, busy);
 ok(mutations === 0, "identical updateHud frames cause no DOM mutations", mutations);
+await page.evaluate(() => window.__endlessChase.debugFreeze?.(false));
 
 // Freeze the scene so the screenshot is stable
 await page.waitForTimeout(400);

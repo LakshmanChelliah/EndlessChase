@@ -17,6 +17,12 @@ await page.addInitScript(() => {
   }
 });
 const errors = [];
+/** Start Engine now opens the pre-run loadout; confirm it with START. */
+async function clickPlay() {
+  await page.click("#btn-play");
+  const lo = await page.waitForSelector("#panel-loadout .lo-start", { state: "visible", timeout: 6000 }).catch(() => null);
+  if (lo) await lo.click();
+}
 page.on("pageerror", (e) => errors.push(String(e)));
 page.on("console", (msg) => {
   if (msg.type() === "error") errors.push(msg.text());
@@ -78,7 +84,7 @@ const bankEgg = await page.evaluate(async () => {
 });
 if (!bankEgg.ok) throw new Error("bank sign easter egg failed: " + JSON.stringify(bankEgg));
 
-await page.click("#btn-play");
+await clickPlay();
 // Boarding cue shows before HUD; allow skip via state or wait for HUD
 await page.waitForFunction(() => {
   const s = window.__endlessChase?.getState?.();
@@ -285,6 +291,7 @@ await page.evaluate(() => {
 
 // Navigate: if still running, reload and use menu upgrades
 await page.goto(base, { waitUntil: "networkidle" });
+await page.waitForFunction(() => !!window.__endlessChase?.getSave, null, { timeout: 30000 });
 await page.click("#btn-upgrades-menu");
 await page.waitForSelector("#panel-upgrades:not(.hidden)");
 const coinsLabel = await page.textContent("#up-coins");
@@ -309,7 +316,7 @@ const reloadLvl = speedLvl(afterReload, reloadId);
 if (reloadLvl < 1) throw new Error("save lost on reload");
 if ((afterReload.highScore | 0) < 250) throw new Error("high score lost on reload: " + JSON.stringify(afterReload));
 
-await page.click("#btn-play");
+await clickPlay();
 await page.waitForSelector("#panel-hud:not(.hidden)");
 
 const hard = errors.filter((e) => !/favicon|cdn\.jsdelivr|Failed to load resource/.test(e));
@@ -329,8 +336,8 @@ await page.evaluate(() => {
   localStorage.setItem(key, JSON.stringify(data));
 });
 await page.reload({ waitUntil: "networkidle" });
-await page.click("#btn-play");
-await page.waitForFunction(() => window.__endlessChase?.getState()?.running === true, null, { timeout: 8000 });
+await clickPlay();
+await page.waitForFunction(() => window.__endlessChase?.getState()?.running === true, null, { timeout: 20000 });
 const ended = await page.evaluate(() => window.__endlessChase.debugEndRun("wreck", 350));
 if (!ended || ended.highScore !== 350) throw new Error("debugEndRun did not set high score: " + JSON.stringify(ended));
 await page.waitForSelector("#panel-gameover:not(.hidden)");

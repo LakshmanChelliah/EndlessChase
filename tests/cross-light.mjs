@@ -15,13 +15,19 @@ await page.addInitScript(() => {
   }
 });
 const errors = [];
+/** Start Engine now opens the pre-run loadout; confirm it with START. */
+async function clickPlay() {
+  await page.click("#btn-play");
+  const lo = await page.waitForSelector("#panel-loadout .lo-start", { state: "visible", timeout: 6000 }).catch(() => null);
+  if (lo) await lo.click();
+}
 page.on("pageerror", (e) => errors.push(String(e)));
 
 await page.goto(base, { waitUntil: "networkidle", timeout: 60000 });
 await page.waitForSelector("#btn-play", { timeout: 15000 });
 await page.waitForFunction(() => !!window.__endlessChase?.startRun, null, { timeout: 30000 });
 await page.evaluate(() => localStorage.setItem("EndlessChase.Hints.v1", JSON.stringify({ howto: true, coach: true })));
-await page.click("#btn-play");
+await clickPlay();
 await page.waitForFunction(() => window.__endlessChase?.getState()?.running === true, null, {
   timeout: 20000,
 });

@@ -5275,6 +5275,8 @@ window.__endlessChase = {
     heli: !!heli, inSearchlight, combo: { ...combo }, nextWaveAt, extras: { ...runExtras }, heat,
   }),
   debugSpawnRoadblock: () => spawnRoadblock(),
+  /** QA: freeze the sim + HUD writes without opening the pause menu. */
+  debugFreeze: (on = true) => { paused = !!on; if (!on) last = performance.now(); return paused; },
   debugParticles: () => particles.debug(),
   _scene: () => scene,
   _gfx: () => gfx,
