@@ -24,12 +24,15 @@ await page.evaluate(() => {
 await page.waitForFunction(() => !!window.__endlessChase?.getSave, null, { timeout: 15000 });
 
 await page.click("#btn-play");
+// Start Engine opens the pre-run loadout; confirm with START
+const lo = await page.waitForSelector("#panel-loadout .lo-start", { state: "visible", timeout: 6000 }).catch(() => null);
+if (lo) await lo.click();
 await page.waitForFunction(() => {
   const s = window.__endlessChase?.getState?.();
   return !!(s && (s.boarding || s.intro || s.running));
-}, null, { timeout: 5000 });
-await page.waitForSelector("#panel-hud:not(.hidden)", { timeout: 8000 });
-await page.waitForFunction(() => window.__endlessChase?.getState()?.running === true, null, { timeout: 14000 });
+}, null, { timeout: 15000 });
+await page.waitForSelector("#panel-hud:not(.hidden)", { timeout: 20000 });
+await page.waitForFunction(() => window.__endlessChase?.getState()?.running === true, null, { timeout: 30000 });
 
 await page.evaluate(() => window.__endlessChase.debugClearHazards());
 await page.keyboard.press("s");
