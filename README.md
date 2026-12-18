@@ -1,113 +1,85 @@
 # Endless Chase
 
-Mobile-first **8-bit getaway endless runner**: weave through traffic, outrun the heat, and jump biomes before the cops close in. Built for phone browsers (WebGL + touch), with Unity C# systems ready for a later native/iOS port.
+A cinematic **getaway endless runner** for phone and desktop browsers: weave through a neon city, take the on-ramp, outrun rubber-banding cops, roadblocks and a helicopter searchlight — in weather and light rolled fresh from every run's seed. Three.js / WebGL2, no build step, Unity C# systems kept for a later native port.
 
 **Live demo:** [lakshmanchelliah.github.io/EndlessChase](https://lakshmanchelliah.github.io/EndlessChase/)
 
 ## Features
 
-- **Biome lanes** — City (4 lanes, 2 opposing), rural (2-way), highway (2 one-way); prompted turns via on-ramps
-- **Risk / reward** — Near-miss weave boosts, red-light NOS + cross traffic, heat/pursuit busts, curb-lane gas stations (flickering sign → swipe in → hold-to-fill while cops approach)
-- **Garage meta** — Coins, car unlocks, per-car upgrades persisted in `localStorage`
-- **Missions** — Four progressive tracks (gas visits, coins, distance, red-light boosts); clear a tier in one run for bonus coins, then the goal keeps advancing
-- **High score** — Best distance run saved and shown on menu, HUD, and game over
-- **NES presentation** — 320×180 nearest-neighbor upscale, CRT scanlines, procedural CC0 pixel textures, Press Start 2P UI
-- **Touch-safe WebGL** — Swipe steering (inverted), sticky brake, no pull-to-refresh / page scroll on the canvas
+- **Seeded conditions** — every run rolls a time of day (dawn · midday · golden hour · dusk · night) × weather (clear · overcast · rain · thunderstorm · fog · snow): sky, sun/moon shadows, fog, reflections, wet roads, snow cover, rain/snow particles and lightning all follow it. A **Daily Run** gives everyone the same seed.
+- **Full-res PBR city** — procedural districts (downtown towers, midtown brick, industrial, waterfront), storefronts and neon blade signs, night-lit windows, streetlights with light pools and wet-road streaks, skyline, suburbs, bloom + filmic grade.
+- **Highway** — 4-lane one-way highway reached by on-ramps (and left by exits): overpasses, gantry signs, faster speed-flow traffic that signals lane changes and merges from on-ramps, a higher-speed state with FOV kick.
+- **Chase AI** — heat sets how many cops ride you and how close; flankers *telegraph* rams (they wobble toward you first), roadblock waves always leave one gap, a helicopter searchlight pins your heat at max level.
+- **Feel** — eased lane changes, body roll + suspension, spinning/steering wheels, drift smoke + skid marks, banked camera, crash camera, scrape-instead-of-death on last-moment dodges.
+- **Skill economy** — near-miss combos, player-fired NOS charged by risky driving, 14 skill achievements, missions, garage unlocks/upgrades.
+- **Options** — pause, quality tiers (Auto/Low/Medium/High/Ultra with dynamic resolution), resolution scale, volumes, colour-blind modes, reduce motion, HUD scale, high-contrast HUD, camera shake, key rebinding, touch / keyboard / gamepad with per-device hints.
+- **Audio** — procedural engine with gear shifts, adaptive music tied to heat, weather ambience + thunder, doppler pass-bys, spatial siren.
 
 ## Tech stack
 
 | Layer | Choice |
 |-------|--------|
-| Playable client | Vanilla ES modules + [Three.js](https://threejs.org/) 0.160 (CDN import map) |
+| Client | Vanilla ES modules + [Three.js](https://threejs.org/) r160, **vendored** in `docs/vendor/` (no CDN at runtime) |
+| Rendering | HDR composer: MSAA (High+), UnrealBloom, ACES, grade/vignette/grain/CA/speed-blur, FXAA (Low/Med); PCF shadows; PMREM env |
 | Hosting | GitHub Pages (`docs/` as site root) |
-| Audio | Web Audio API (procedural siren) |
-| Persistence | `localStorage` (`EndlessChase.Save.v1`) |
-| Tests | Playwright smoke (`tests/smoke.mjs`) |
-| Future port | Unity 2022.3 LTS C# (`Assets/Scripts/`) — not required to play |
-
-## Architecture
-
-```mermaid
-flowchart LR
-  subgraph pages ["GitHub Pages / docs/"]
-    HTML["index.html + styles.css"]
-    Game["game.js orchestrator"]
-    Mods["js/* modules"]
-    Assets["assets/nes + assets/cars"]
-    HTML --> Game
-    Game --> Mods
-    Mods --> Assets
-  end
-  subgraph unity ["Unity foreshadowing"]
-    CS["Assets/Scripts domain systems"]
-  end
-  Game -.->|"same design: lanes, heat, pool, save"| CS
-```
-
-**Client flow:** `index.html` boots `game.js` → loads save / vehicles → menu → run loop (input → worldgen segments → pooled traffic → heat/gas/UI). Debug handle: `window.__endlessChase`.
+| Audio | Web Audio API, fully procedural |
+| Persistence | `localStorage`: `EndlessChase.Save.v1` (progress, unchanged), `EndlessChase.Settings.v1`, `EndlessChase.Achievements.v1` |
+| Tests | Playwright (`tests/*.mjs`) |
+| Future port | Unity 2022.3 LTS C# (`Assets/Scripts/`) |
 
 ## Project structure
 
 ```
-├── docs/                 # Playable NES WebGL client (GitHub Pages root)
-│   ├── index.html        # Shell, HUD panels, Three import map
-│   ├── game.js           # Bootstrap + run loop / systems glue
-│   ├── styles.css        # CRT / NES UI
-│   ├── js/               # constants, worldgen, nes meshes, pool, save, siren…
-│   └── assets/           # nes/ textures + cars/ GLBs & previews
-├── design/               # Art bible, prompts, WebGL notes, QA checklist
-├── Assets/               # Unity project (Scripts, Shaders, WebGL template)
-│   └── ThirdParty/       # CC0 lowpoly car pack (reference / future Unity)
-├── ProjectSettings/      # Unity version pin
-├── scripts/              # Texture atlas generator
-├── tests/                # Playwright smoke test
-├── package.json
-└── AGENTS.md             # Cloud agent / contributor runbook
+docs/                     GitHub Pages root (the game)
+  index.html, styles.css  shell + HUD/menus (UI by docs/js/ui/*)
+  game.js                 run loop, gameplay, chase director, wiring
+  js/gfx/                 renderer (tiers/post), atmosphere (sky/weather/lights),
+                          textures (procedural), materials (PBR + batching), particles
+  js/audio/               mixer, engine, music, ambience, spatial
+  js/ui/                  HUD, pause, settings, loadout, credits, a11y
+  js/nes.js               world builder (historical name): districts, roads, props
+  js/vehicle.js           GLB cars → PBR, wheels, suspension, light FX
+  js/settings.js, achievements.js, worldgen.js, constants.js, save.js, ...
+  vendor/                 three r160 + addons, OFL fonts
+scripts/vendor.mjs        re-vendor three/fonts from node_modules
+tests/                    smoke, ui, audio, gas-station, cross-light, bench, shots
 ```
 
 ## Quick start
 
 ```bash
 npm install
-npx playwright install chromium   # once, for smoke tests
-npm run serve                     # http://localhost:4173
+npm run vendor          # only if you bump three / fonts
+npm run serve           # http://localhost:4173
 ```
 
-Open **http://localhost:4173** — swipe or A/D to change lanes (inverted); swipe down / S to brake; swipe up / W / Space to resume.
-
-Optional: regenerate NES PNGs with `npm i pngjs && npm run textures`.
-
-## Testing / CI
+## Testing
 
 ```bash
-npm run serve          # terminal 1
-npm run smoke          # terminal 2 — expects SMOKE_OK
-npm run smoke:live     # same checks against the deployed Pages URL
+npm run serve                     # terminal 1
+npm run test                      # smoke + ui + audio + gas + cross-light
+npm run bench -- --tier=high      # frame time + draw calls (BENCH_JSON)
+npm run shots                     # per-condition / per-tier / feature screenshots → shots/after
 ```
 
-Manual QA: [design/UITestChecklist.md](design/UITestChecklist.md).
+If Playwright can't download its browser, point the tests at any Chrome: `CHROME_PATH=/usr/bin/google-chrome npm run test`.
+Headless runs use SwiftShader (CPU), so frame times there are far slower than a phone GPU — use them to compare runs, not as absolute numbers. See `PERF.md`.
 
-## Engineering highlights
+## Controls
 
-1. **Seeded worldgen** — Segment kinds hash off tile index (`worldgen.js`) so the road feels random but stays structured and reproducible.
-2. **Pool hygiene** — Traffic cars clear role flags on return (`carPool.js`) so recycled chase/gas/deco vehicles never stay frozen or uncollidable.
-3. **Mobile input contract** — Swipes fire on distance (no max-duration gate); touch/mouse guard avoids ghost clicks; inverted lane mapping matches thumb-friendly steering.
-4. **Heat-gated audio** — Siren unlocks inside the Play gesture (iOS requirement), then volume tracks the police-proximity bar after an opening cue.
-5. **Dual-stack foreshadowing** — Browser client ships today; Unity scripts mirror lane/pool/risk/save domains for a later iOS WebGL→native path.
+| Touch | Keyboard (default, rebindable) | Gamepad | Action |
+|-------|------|------|--------|
+| Swipe ← / → | A / D · ← / → | D-pad · LB/RB · stick | Change lanes / pick a fork |
+| Swipe ↓ | S · ↓ | B · LT | Sticky brake |
+| Swipe ↑ / tap NOS ring | W · ↑ · Space | A · RT | Go again / fire NOS when charged |
+| Pause button | Esc · P | Start | Pause |
+| Gas stations | — | — | Curb lane → swipe toward lot → hold to fill |
 
-## Controls (short)
+## Docs
 
-| Input | Action |
-|-------|--------|
-| Swipe L/R · A/D | Change lanes (inverted) |
-| Swipe down · S | Brake (sticky until up) |
-| Swipe up · W · Space | Resume / speed up |
-| Turn cues | Swipe onto on-ramp to switch biome |
-| Gas stations | Outer curb lane → swipe toward lot → hold to fill |
+`PLAN.md` (architecture/workstreams) · `DECISIONS.md` (calls made, extras) · `PERF.md` (benchmarks) · `RELEASE_CHECKLIST.md` · `ASSET_LICENSES.md`.
 
 ## License & disclaimer
 
-- **Code:** All rights reserved unless otherwise noted (`UNLICENSED` in `package.json`). Ask before redistributing.
-- **Procedural NES textures:** CC0 — see `docs/assets/nes/ATTRIBUTION.txt`.
-- **Lowpoly cars:** CC0 (Cosmo) — see `Assets/ThirdParty/lowpoly_cars_free/License.txt` and `docs/assets/cars/`.
-- **Fan / style note:** “NES-like” means a limited 8-bit *aesthetic* (palette, pixels, CRT). Not affiliated with Nintendo; no Nintendo IP or ROM assets are used.
+- **Code:** All rights reserved unless otherwise noted (`UNLICENSED` in `package.json`).
+- **Third-party:** see `ASSET_LICENSES.md` (Three.js MIT, Cosmo lowpoly cars CC0, OFL fonts). World textures and audio are generated in-game (CC0).

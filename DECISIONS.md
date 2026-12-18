@@ -28,3 +28,40 @@ Calls made on the owner's behalf during the autonomous pass. Newest at the botto
    can never touch the progress save (`EndlessChase.Save.v1`, unchanged — no migration needed).
 6. **Tests accept `CHROME_PATH`** so they can run against a system Chrome when Playwright's own browser
    download is blocked.
+7. **World builder kept in `docs/js/nes.js`** (historical file name) with the exact `userData` contract the
+   gameplay code relies on, so taper/transition/gas/signal logic didn't need a rewrite.
+8. **Highway = 4 one-way lanes on the same lane centres as the city** (x = −6, −2, 2, 6). City→highway needs no
+   lane closures and never teleports the player sideways; highway→suburbs closes the outer lanes with cones.
+   Highway unlocks after 250 m so new players learn the city first.
+9. **Heat is the single pressure value** — it sets chaser count (0–3), their gap (30 m → 7.5 m), ram attempts
+   (>68), roadblock eligibility (>40) and the helicopter (≥80 for 4 s). A rising **heat floor** (0 → 62 over the
+   difficulty ramp) is the difficulty curve, so fast driving buys relief but never total safety mid-run.
+10. **Rams are telegraphed, never instant**: a flanker wobbles toward you for 0.95 s (HUD chevron + warning SFX)
+    before striking for 0.42 s; dodging pays heat relief.
+11. **Forgiving collisions**: if you're already steering away with most of the car clear, a side contact is a
+    scrape (sparks, −18 % speed, +6 heat) instead of a wreck. NPCs never start a lane change into your lane
+    beside or just ahead of you.
+12. **Traffic spawns 80–130 m ahead** (was 40–70 m) so cars never pop in at full resolution.
+13. **Start Engine now opens a pre-run loadout** (car + run conditions + Daily toggle) — one extra tap, but it's
+    the brief's "pre-run loadout/vehicle select" and it previews the seed's weather.
+14. **Default keys:** Space/W/↑ = go & fire NOS, S/↓ = brake (Space used to be "go"; kept that meaning).
+15. **Draw-call diet**: per-tile static merging + vertex-coloured material families (flat dielectric / flat metal
+    / glow / decal) + NPC wheel LOD. Flat-colour props share two quantised roughness/metal values — a small
+    fidelity trade for ~30 % fewer draws.
+16. **Crash camera** (≈0.9 s slow-mo orbit) before the game-over card; skipped with reduce-motion. Retry still
+    lands in under 2 s.
+17. **Module cache-busting unified to `?v=200`**; mismatched query strings had been loading duplicate module
+    instances (e.g. two copies of worldgen/constants).
+
+## Extras I added (self-initiated)
+
+- **Daily Run** — added because the owner wanted seed-driven weather; a shared daily seed makes that social.
+- **NOS charge** — added because the brief's "boost/power-up availability" needed a player-controlled power-up;
+  charged by near-misses / cash / roadblocks so it rewards the core skill.
+- **Near-miss combos** with payouts and heat relief — amplifies the existing weave mechanic.
+- **Helicopter searchlight** — a readable late-game escalation that you beat by juking, not by luck.
+- **14 achievements** (own save key) — goals that teach advanced play (dodge a ram, thread a roadblock…).
+- **Gamepad support + haptics** — free reach on desktop/Android.
+- **Crash camera + scrape grace** — juice and fairness.
+- **Vendored three.js + fonts** — no CDN dependency; offline-capable and testable.
+- **Bench + screenshot harnesses** (`tests/bench.mjs`, `tests/shots.mjs`) — repeatable perf / visual checks.

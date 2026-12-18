@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "8-bit endless-runner getaway — NES-style WebGL chase across city, rural, and highway biomes. Playable in the browser; Unity C# systems included for a future iOS port.",
+  "description": "Cinematic getaway endless runner: neon city, seeded weather & time of day, highway, chase AI. Three.js/WebGL2 in the browser; Unity C# systems for a future port.",
   "author": "Lakshman Chelliah",
   "license": "UNLICENSED",
   "keywords": [
@@ -11,10 +11,10 @@
     "webgl",
     "three.js",
     "game",
-    "nes",
-    "retro",
     "unity",
-    "mobile"
+    "mobile",
+    "pbr",
+    "weather"
   ],
   "homepage": "https://lakshmanchelliah.github.io/EndlessChase/",
   "repository": {
@@ -25,7 +25,13 @@
     "serve": "npx --yes serve docs -p 4173",
     "smoke": "node tests/smoke.mjs http://localhost:4173",
     "smoke:live": "node tests/smoke.mjs https://lakshmanchelliah.github.io/EndlessChase/",
-    "textures": "node scripts/gen-nes-textures.mjs"
+    "textures": "node scripts/gen-nes-textures.mjs",
+    "vendor": "node scripts/vendor.mjs",
+    "test": "node tests/smoke.mjs http://localhost:4173 && node tests/ui.mjs && node tests/audio.mjs && node tests/gas-station.mjs http://localhost:4173 && node tests/cross-light.mjs http://localhost:4173",
+    "test:ui": "node tests/ui.mjs",
+    "test:audio": "node tests/audio.mjs",
+    "bench": "node tests/bench.mjs http://localhost:4173",
+    "shots": "node tests/shots.mjs http://localhost:4173 --set=all --out=shots/after"
   },
   "devDependencies": {
     "@fontsource/orbitron": "^5.3.1",

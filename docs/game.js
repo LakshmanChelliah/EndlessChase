@@ -3785,7 +3785,6 @@ document.getElementById("btn-play").onclick = () => {
 
 ui.initUi();
 ui.initHud();
-ui.CREDITS.push({ what: "World textures, sky, weather & audio", who: "Generated procedurally in-game", license: "CC0" });
 ui.setUiActionHandler((action, payload = {}) => {
   switch (action) {
     case "pause": pauseGame(); break;
