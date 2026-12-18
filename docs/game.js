@@ -70,6 +70,7 @@ import { createGfx } from "./js/gfx/renderer.js?v=200";
 import { createAtmosphere, rollConditions } from "./js/gfx/atmosphere.js?v=200";
 import { createParticles } from "./js/gfx/particles.js?v=200";
 import { createCrowd } from "./js/gfx/crowd.js?v=200";
+import { makeHelicopter as makeHelicopterModel } from "./js/gfx/helicopter.js?v=200";
 import { getTextures } from "./js/gfx/textures.js?v=200";
 import { pbr, updateDecals } from "./js/gfx/materials.js?v=200";
 
@@ -4365,34 +4366,8 @@ function updateRoadblocks() {
 
 // ---------------- helicopter ----------------
 function makeHelicopter() {
-  const g = new THREE.Group();
-  g.name = "helicopter";
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.9, 2.2, 6, 12), pbr(0x1c2230, { roughness: 0.35, metalness: 0.6 }));
-  body.rotation.x = Math.PI / 2;
-  const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.25, 3.4, 8), pbr(0x1c2230, { roughness: 0.4, metalness: 0.6 }));
-  boom.rotation.x = Math.PI / 2;
-  boom.position.set(0, 0.25, -2.6);
-  const rotor = new THREE.Mesh(new THREE.CircleGeometry(3.4, 24), new THREE.MeshBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
-  rotor.rotation.x = -Math.PI / 2;
-  rotor.position.y = 1.15;
-  const blade = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.04, 0.22), pbr(0x0a0a0a));
-  blade.position.y = 1.18;
-  blade.name = "blade";
-  const nav = new THREE.Sprite(strobeRed);
-  nav.position.set(0, -0.6, 1.2);
-  nav.scale.set(1.4, 1.4, 1);
-  const beamGeo = new THREE.ConeGeometry(1.7, 16, 20, 1, true);
-  beamGeo.translate(0, -8, 0);
-  const beam = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ map: getTextures().beam, color: 0xdfe8ff, transparent: true, opacity: 0.045, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.FrontSide, fog: false }));
-  beam.name = "beam";
-  const spotGeo = new THREE.PlaneGeometry(6, 6);
-  spotGeo.rotateX(-Math.PI / 2);
-  const spot = new THREE.Mesh(spotGeo, new THREE.MeshBasicMaterial({ map: getTextures().pool, color: 0xe8f0ff, transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
-  spot.name = "spot";
-  spot.renderOrder = 2;
-  g.add(body, boom, rotor, blade, nav, beam);
-  g.userData.spot = spot;
-  scene.add(spot);
+  const g = makeHelicopterModel(getTextures(), { red: strobeRed, blue: strobeBlue });
+  scene.add(g.userData.spot);
   return g;
 }
 
@@ -4401,7 +4376,7 @@ function updateHelicopter(dt, nowSec) {
   const want = running && alive && (heatHighTime > 4 || (heli && heat > 50));
   if (want && !heli) {
     heli = makeHelicopter();
-    heli.position.set(player.position.x + 10, 24, playerZ + 40);
+    heli.position.set(player.position.x + 14, 22, playerZ + 60);
     scene.add(heli);
     heliTimer = 0;
     playSfx("helicopter");
@@ -4411,14 +4386,17 @@ function updateHelicopter(dt, nowSec) {
   heliTimer += dt;
   const leaving = !want;
   const tx = leaving ? player.position.x + 40 : player.position.x + Math.sin(nowSec * 0.4) * 4;
-  const tz = leaving ? playerZ + 60 : playerZ + 9;
+  // Hover ahead of the car, nose toward you, inside the top of the chase-cam frame
+  const tz = leaving ? playerZ + 70 : playerZ + 27;
   heli.position.x = THREE.MathUtils.damp(heli.position.x, tx, leaving ? 0.8 : 1.2, dt);
   heli.position.z = THREE.MathUtils.damp(heli.position.z, tz, leaving ? 0.6 : 1.4, dt);
-  heli.position.y = THREE.MathUtils.damp(heli.position.y, leaving ? 30 : 15 + Math.sin(nowSec * 0.8) * 0.6, 1, dt);
-  heli.rotation.z = THREE.MathUtils.clamp((tx - heli.position.x) * -0.03, -0.25, 0.25);
-  heli.rotation.x = 0.12;
+  heli.position.y = THREE.MathUtils.damp(heli.position.y, leaving ? 26 : 11 + Math.sin(nowSec * 0.8) * 0.5, 1, dt);
+  heli.rotation.set(-0.14, Math.PI, THREE.MathUtils.clamp((tx - heli.position.x) * 0.03, -0.25, 0.25));
   const blade = heli.getObjectByName("blade");
   if (blade) blade.rotation.y += dt * 40;
+  const tail = heli.getObjectByName("tailRotor");
+  if (tail) tail.rotation.x += dt * 70;
+  // Facing back at the player; bank into the follow, nose down
   // Searchlight lags behind the player — juking left/right shakes it off
   const spot = heli.userData.spot;
   const lagX = player.position.x + Math.sin(nowSec * 1.3) * 1.2;
@@ -4429,11 +4407,11 @@ function updateHelicopter(dt, nowSec) {
   if (beam) {
     const d = new THREE.Vector3(spot.position.x - heli.position.x, -heli.position.y, spot.position.z - heli.position.z);
     beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), d.clone().normalize());
-    beam.scale.set(1, d.length() / 16, 1);
+    beam.scale.set(1, d.length() / 16 / heli.scale.y, 1);
     beam.quaternion.premultiply(heli.quaternion.clone().invert());
   }
   inSearchlight = !leaving && Math.abs(spot.position.x - player.position.x) < 2.2 && Math.abs(spot.position.z - playerZ) < 2.6;
-  if (leaving && heli.position.z > playerZ + 55) {
+  if (leaving && heli.position.z > playerZ + 62) {
     stopSfx("helicopter");
     scene.remove(heli);
     scene.remove(spot);
