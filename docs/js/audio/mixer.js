@@ -12,12 +12,12 @@
  * requested and an AudioContext exists (audio.js creates it inside the unlock gesture).
  */
 
-import { ensureAudioContext, getAudioContext } from "../audio.js?v=1";
+import { ensureAudioContext, getAudioContext } from "../audio.js?v=200";
 import { getSettings, onSettingsChange } from "../settings.js";
 // ui/* imports settings.js without a query; different URLs = separate module instances, so
 // subscribe to both until imports are unified (harmless: both read the same localStorage key).
 import * as settingsUnversioned from "../settings.js";
-import { clamp, glide } from "./util.js?v=1";
+import { clamp, glide } from "./util.js?v=200";
 
 /** Mix balance per bus (pre-volume trims so nothing dominates at 100%). */
 const TRIM = { music: 0.5, sfx: 1, ambience: 0.55, engine: 0.42, siren: 0.8 };

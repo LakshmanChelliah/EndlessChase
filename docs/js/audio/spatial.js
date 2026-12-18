@@ -3,9 +3,9 @@
  * Pass-bys are voice-limited (MAX_VOICES) so a dense traffic burst can't flood the graph.
  */
 
-import { getBus, getMixerContext } from "./mixer.js?v=1";
-import { clamp, noiseSource, startNoise, makePanner } from "./util.js?v=1";
-import { setSirenSpatial as sirenSpatial } from "../siren.js?v=10";
+import { getBus, getMixerContext } from "./mixer.js?v=200";
+import { clamp, noiseSource, startNoise, makePanner } from "./util.js?v=200";
+import { setSirenSpatial as sirenSpatial } from "../siren.js?v=200";
 
 const MAX_VOICES = 6;
 let active = 0;

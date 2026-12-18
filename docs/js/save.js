@@ -7,9 +7,9 @@
  * to MAX_UPGRADE. v1 flat upgrades migrate into per-car maps; missions always
  * repaired via ensureMissions.
  */
-import { SAVE_KEY, MAX_UPGRADE, COSTS } from "./constants.js?v=32";
-import { STARTER_CAR, getCar, BUYABLE_CARS } from "./cars.js?v=26";
-import { ensureMissions, defaultMissions } from "./missions.js?v=1";
+import { SAVE_KEY, MAX_UPGRADE, COSTS } from "./constants.js?v=200";
+import { STARTER_CAR, getCar, BUYABLE_CARS } from "./cars.js?v=200";
+import { ensureMissions, defaultMissions } from "./missions.js?v=200";
 
 function emptyCarLevels() {
   return { topSpeedLevel: 0, accelerationLevel: 0, handlingLevel: 0, brakesLevel: 0 };

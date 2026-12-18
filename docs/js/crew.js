@@ -3,7 +3,7 @@
  * Motion (run bob / fidget) is driven by game.js; meshes stay unlit MeshBasic.
  */
 import * as THREE from "three";
-import { NES } from "./constants.js?v=32";
+import { NES } from "./constants.js?v=200";
 
 /**
  * Compact trench-coat robber — about half a car-height so they read as passengers.

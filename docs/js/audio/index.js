@@ -40,30 +40,30 @@
  *                                setEngineState. Everything else self-schedules.
  *
  * IMPORTANT: game.js must import sfx.js / siren.js with the SAME ?v= query used below
- * (sfx.js?v=3, siren.js?v=10) — different queries create separate module instances.
+ * (sfx.js?v=200, siren.js?v=200) — different queries create separate module instances.
  */
 
-export { getBus, applyVolumes, duck, getMixerDebug, BUS_NAMES } from "./mixer.js?v=1";
-export { startEngine, stopEngine, setEngineState, engineBoostPop, getEngineDebug } from "./engine.js?v=1";
+export { getBus, applyVolumes, duck, getMixerDebug, BUS_NAMES } from "./mixer.js?v=200";
+export { startEngine, stopEngine, setEngineState, engineBoostPop, getEngineDebug } from "./engine.js?v=200";
 export {
   startMusic, stopMusic, setMusicIntensity, setMusicSeed, musicStinger, isMusicPlaying, getMusicDebug,
-} from "./music.js?v=1";
+} from "./music.js?v=200";
 export {
   setAmbience, stopAmbience, thunder, setSkid, tireScreech, getAmbienceDebug,
-} from "./ambience.js?v=1";
-export { playPassBy, setSirenSpatial } from "./spatial.js?v=1";
+} from "./ambience.js?v=200";
+export { playPassBy, setSirenSpatial } from "./spatial.js?v=200";
 export {
   SFX_CATALOG, playSfx, stopSfx, stopAllSfx, unlockSfxAudio,
-} from "../sfx.js?v=3";
+} from "../sfx.js?v=200";
 export {
   unlockSirenAudio, resumeSirenAudio, startSiren, stopSiren, setSirenVolume,
   isSirenPlaying, getSirenDebug, sirenLevelFromProximity,
-} from "../siren.js?v=10";
+} from "../siren.js?v=200";
 export {
   unlockAudio, resumeAudio, isAudioUnlocked, getAudioContext, ensureAudioContext,
-} from "../audio.js?v=1";
+} from "../audio.js?v=200";
 
-import { engineTick } from "./engine.js?v=1";
+import { engineTick } from "./engine.js?v=200";
 
 /**
  * Optional per-frame hook. Cheap: only pushes engine parameter updates when due.

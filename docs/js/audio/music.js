@@ -9,8 +9,8 @@
  * Seeded: key root, tempo (120–128), progression (minor: i–VI–III–VII and friends), patterns.
  */
 
-import { getBus, getMixerContext } from "./mixer.js?v=1";
-import { clamp, glide, rng, mtof, noiseSource, startNoise, autoDispose } from "./util.js?v=1";
+import { getBus, getMixerContext } from "./mixer.js?v=200";
+import { clamp, glide, rng, mtof, noiseSource, startNoise, autoDispose } from "./util.js?v=200";
 
 const LOOKAHEAD = 0.12;
 const TICK_MS = 25;

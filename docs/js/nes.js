@@ -15,13 +15,13 @@
  * (materials.mergeStatic), so a full city tile is ~20–30 draw calls instead of ~100.
  */
 import * as THREE from "three";
-import { SEG_LEN, NES, layoutFor } from "./constants.js?v=37";
-import { pickTurnBiomes } from "./worldgen.js?v=25";
-import { getTextures } from "./gfx/textures.js?v=1";
+import { SEG_LEN, NES, layoutFor } from "./constants.js?v=200";
+import { pickTurnBiomes } from "./worldgen.js?v=200";
+import { getTextures } from "./gfx/textures.js?v=200";
 import {
   pbr, glow, glowSprite, asphaltMat, sidewalkMat, plazaMat, curbMat, grassMat, roofMat, paintMat,
   facadeMat, storefrontMat, decalMat, facadeBoxGeometry, tiledPlaneGeometry, mergeStatic, shared,
-} from "./gfx/materials.js?v=1";
+} from "./gfx/materials.js?v=200";
 
 // ------------------------------------------------------------------ palette
 const C = {

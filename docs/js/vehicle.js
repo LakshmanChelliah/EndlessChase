@@ -7,8 +7,8 @@
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { CARS, glbUrl, NPC_TINTS } from "./cars.js?v=23";
-import { decalMat, registerDecal } from "./gfx/materials.js?v=1";
+import { CARS, glbUrl, NPC_TINTS } from "./cars.js?v=200";
+import { decalMat, registerDecal } from "./gfx/materials.js?v=200";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 /** Slightly larger than the old NES footprint for readable 3D meshes. */

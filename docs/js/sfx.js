@@ -15,11 +15,11 @@
 
 import {
   ensureAudioContext, unlockAudio, resumeAudio, getAudioContext,
-} from "./audio.js?v=1";
-import { getBus, duck } from "./audio/mixer.js?v=1";
+} from "./audio.js?v=200";
+import { getBus, duck } from "./audio/mixer.js?v=200";
 import {
   autoDispose, noiseSource, startNoise, makePanner, clamp, glide,
-} from "./audio/util.js?v=1";
+} from "./audio/util.js?v=200";
 
 /** Catalog for preview UI / docs. */
 export const SFX_CATALOG = [

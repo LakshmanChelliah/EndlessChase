@@ -10,9 +10,9 @@
 
 import {
   ensureAudioContext, unlockAudio, resumeAudio, getAudioContext,
-} from "./audio.js?v=1";
-import { getBus } from "./audio/mixer.js?v=1";
-import { clamp, glide, makePanner } from "./audio/util.js?v=1";
+} from "./audio.js?v=200";
+import { getBus } from "./audio/mixer.js?v=200";
+import { clamp, glide, makePanner } from "./audio/util.js?v=200";
 
 let master = null;
 let osc = null;

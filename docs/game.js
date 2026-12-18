@@ -30,47 +30,47 @@ import {
   TRAFFIC_TIMER_START,
   difficulty01, trafficSpawnInterval, trafficOncomingChance, heatGraceFor, heatPressureMul,
   layoutFor, biomeLabel, poolKey,
-} from "./js/constants.js?v=37";
+} from "./js/constants.js?v=200";
 import {
   loadSave, writeSave, trySetHighScore, topSpeedFactor, accelFactor, handlingFactor, brakesFactor, costFor, tryUpgrade,
   tryBuyCar, selectCar, isUnlocked,
-} from "./js/save.js?v=27";
+} from "./js/save.js?v=200";
 import {
   TRACK_KEYS, ensureMissions, resetMissionProgress, applyRunStats, trackSnapshot, closestTrack,
-} from "./js/missions.js?v=1";
-import { BUYABLE_CARS, getCar, pickDistinctMenuDecoIds, previewUrl } from "./js/cars.js?v=26";
-import { preloadVehicles, createVehicle, replacePlayerVehicle, animateVehicle } from "./js/vehicle.js?v=28";
+} from "./js/missions.js?v=200";
+import { BUYABLE_CARS, getCar, pickDistinctMenuDecoIds, previewUrl } from "./js/cars.js?v=200";
+import { preloadVehicles, createVehicle, replacePlayerVehicle, animateVehicle } from "./js/vehicle.js?v=200";
 import {
   rentCivilian, returnTrafficCar, rentPolice, rentCross, returnCross,
-} from "./js/carPool.js?v=30";
-import { Pool } from "./js/pool.js?v=22";
+} from "./js/carPool.js?v=200";
+import { Pool } from "./js/pool.js?v=200";
 import {
   createTextures, addSky, makeCoin, makeSegment, updateLightVisual, pulseLightGlow,
   pulseGasSignFlicker,
   makeCone, makeBarricade, applyRoadTaper, resetRoadTaper, addGasStationVisuals,
   applyMixBiomeOverlay, clearMixBiomeOverlay, applyBiomeAtmosphere, lerpBiomeAtmosphere, makeDustMote,
   makeBankLandmark, relight, districtFor, setTurnSignLabels,
-} from "./js/nes.js?v=53";
-import { makeCrewMember, crewSeatWorld, animateCrew, makeLootBag } from "./js/crew.js?v=5";
+} from "./js/nes.js?v=200";
+import { makeCrewMember, crewSeatWorld, animateCrew, makeLootBag } from "./js/crew.js?v=200";
 import {
   mulberry32, hash2, pickTurnBiomes, decideSegment, buildTransitionPlan,
   nearestUsableLane, getTransitionDef,
-} from "./js/worldgen.js?v=25";
+} from "./js/worldgen.js?v=200";
 import {
   unlockSirenAudio, resumeSirenAudio, startSiren, stopSiren, setSirenVolume,
   sirenLevelFromProximity, getSirenDebug,
   playSfx, stopSfx, stopAllSfx,
   startEngine, stopEngine, setEngineState, startMusic, stopMusic, setMusicIntensity, setMusicSeed,
   musicStinger, setAmbience, stopAmbience, thunder, setSkid, playPassBy, setSirenSpatial, audioTick, duck, getAudioContext,
-} from "./js/audio/index.js?v=1";
+} from "./js/audio/index.js?v=200";
 import { getSettings, onSettingsChange, actionForKey } from "./js/settings.js";
 import * as ui from "./js/ui/index.js";
-import { unlock as unlockAchievement, achievementCount } from "./js/achievements.js?v=1";
-import { createGfx } from "./js/gfx/renderer.js?v=1";
-import { createAtmosphere, rollConditions } from "./js/gfx/atmosphere.js?v=1";
-import { createParticles } from "./js/gfx/particles.js?v=1";
-import { getTextures } from "./js/gfx/textures.js?v=1";
-import { pbr, updateDecals } from "./js/gfx/materials.js?v=1";
+import { unlock as unlockAchievement, achievementCount } from "./js/achievements.js?v=200";
+import { createGfx } from "./js/gfx/renderer.js?v=200";
+import { createAtmosphere, rollConditions } from "./js/gfx/atmosphere.js?v=200";
+import { createParticles } from "./js/gfx/particles.js?v=200";
+import { getTextures } from "./js/gfx/textures.js?v=200";
+import { pbr, updateDecals } from "./js/gfx/materials.js?v=200";
 
 /** How far ahead NPCs scan for closed lanes; actual merge trigger is jittered per car. */
 const MERGE_LOOKAHEAD = 28;
