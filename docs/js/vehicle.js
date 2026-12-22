@@ -7,8 +7,8 @@
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { CARS, glbUrl, NPC_TINTS } from "./cars.js?v=200";
-import { decalMat, registerDecal } from "./gfx/materials.js?v=200";
+import { CARS, glbUrl, NPC_TINTS } from "./cars.js?v=201";
+import { decalMat, registerDecal } from "./gfx/materials.js?v=201";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 /** Slightly larger than the old NES footprint for readable 3D meshes. */
@@ -189,26 +189,38 @@ function normalizeModel(scene, carId) {
   return wrap;
 }
 
-/** @returns {Promise<void>} */
-export async function preloadVehicles() {
+/** Fetch one model, retrying with a short backoff (mobile networks drop requests). */
+async function loadModel(loader, url, attempts = 3) {
+  for (let i = 1; ; i++) {
+    try {
+      return await loader.loadAsync(url);
+    } catch (err) {
+      if (i >= attempts) throw err;
+      await new Promise((r) => setTimeout(r, 600 * i));
+    }
+  }
+}
+
+/**
+ * Loads every car model. Safe to call again after a failure: only missing ones are fetched.
+ * @param {(done: number, total: number) => void} [onProgress]
+ * @returns {Promise<void>}
+ */
+export async function preloadVehicles(onProgress) {
   if (ready) return;
   const loader = new GLTFLoader();
-  await Promise.all(
-    CARS.map(
-      (c) =>
-        new Promise((resolve, reject) => {
-          loader.load(
-            glbUrl(c.id),
-            (gltf) => {
-              prototypes[c.id] = normalizeModel(gltf.scene, c.id);
-              resolve();
-            },
-            undefined,
-            (err) => reject(err || new Error(`Failed to load ${c.id}`))
-          );
-        })
-    )
+  let done = CARS.filter((c) => prototypes[c.id]).length;
+  onProgress?.(done, CARS.length);
+  // allSettled: let every download finish before reporting a failure
+  const results = await Promise.allSettled(
+    CARS.filter((c) => !prototypes[c.id]).map(async (c) => {
+      const gltf = await loadModel(loader, glbUrl(c.id));
+      prototypes[c.id] = normalizeModel(gltf.scene, c.id);
+      onProgress?.(++done, CARS.length);
+    })
   );
+  const bad = results.find((r) => r.status === "rejected");
+  if (bad) throw bad.reason;
   ready = true;
 }
 

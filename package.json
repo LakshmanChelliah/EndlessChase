@@ -27,7 +27,7 @@
     "smoke:live": "node tests/smoke.mjs https://lakshmanchelliah.github.io/EndlessChase/",
     "textures": "node scripts/gen-nes-textures.mjs",
     "vendor": "node scripts/vendor.mjs",
-    "test": "node tests/smoke.mjs http://localhost:4173 && node tests/ui.mjs && node tests/audio.mjs && node tests/gas-station.mjs http://localhost:4173 && node tests/cross-light.mjs http://localhost:4173",
+    "test": "node tests/smoke.mjs http://localhost:4173 && node tests/ui.mjs && node tests/audio.mjs && node tests/loading.mjs && node tests/gas-station.mjs http://localhost:4173 && node tests/cross-light.mjs http://localhost:4173",
     "test:ui": "node tests/ui.mjs",
     "test:audio": "node tests/audio.mjs",
     "bench": "node tests/bench.mjs http://localhost:4173",

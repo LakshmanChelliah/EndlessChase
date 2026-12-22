@@ -30,49 +30,49 @@ import {
   TRAFFIC_TIMER_START,
   difficulty01, trafficSpawnInterval, trafficOncomingChance, heatGraceFor, heatPressureMul,
   layoutFor, biomeLabel, poolKey,
-} from "./js/constants.js?v=200";
+} from "./js/constants.js?v=201";
 import {
   loadSave, writeSave, trySetHighScore, topSpeedFactor, accelFactor, handlingFactor, brakesFactor, costFor, tryUpgrade,
   tryBuyCar, selectCar, isUnlocked,
-} from "./js/save.js?v=200";
+} from "./js/save.js?v=201";
 import {
   TRACK_KEYS, ensureMissions, resetMissionProgress, applyRunStats, trackSnapshot, closestTrack,
-} from "./js/missions.js?v=200";
-import { BUYABLE_CARS, getCar, pickDistinctMenuDecoIds, previewUrl } from "./js/cars.js?v=200";
-import { preloadVehicles, createVehicle, replacePlayerVehicle, animateVehicle } from "./js/vehicle.js?v=200";
+} from "./js/missions.js?v=201";
+import { BUYABLE_CARS, getCar, pickDistinctMenuDecoIds, previewUrl } from "./js/cars.js?v=201";
+import { preloadVehicles, createVehicle, replacePlayerVehicle, animateVehicle } from "./js/vehicle.js?v=201";
 import {
   rentCivilian, returnTrafficCar, rentPolice, rentCross, returnCross,
-} from "./js/carPool.js?v=200";
-import { Pool } from "./js/pool.js?v=200";
+} from "./js/carPool.js?v=201";
+import { Pool } from "./js/pool.js?v=201";
 import {
   createTextures, addSky, makeCoin, makeSegment, updateLightVisual, pulseLightGlow,
   pulseGasSignFlicker,
   makeCone, makeBarricade, applyRoadTaper, resetRoadTaper, addGasStationVisuals,
   applyMixBiomeOverlay, clearMixBiomeOverlay, applyBiomeAtmosphere, lerpBiomeAtmosphere, makeDustMote,
   makeBankLandmark, relight, districtFor, setTurnSignLabels,
-} from "./js/nes.js?v=200";
-import { makeCrewMember, crewSeatWorld, animateCrew, makeLootBag } from "./js/crew.js?v=200";
+} from "./js/nes.js?v=201";
+import { makeCrewMember, crewSeatWorld, animateCrew, makeLootBag } from "./js/crew.js?v=201";
 import {
   mulberry32, hash2, pickTurnBiomes, decideSegment, buildTransitionPlan,
   nearestUsableLane, getTransitionDef,
-} from "./js/worldgen.js?v=200";
+} from "./js/worldgen.js?v=201";
 import {
   unlockSirenAudio, resumeSirenAudio, startSiren, stopSiren, setSirenVolume,
   sirenLevelFromProximity, getSirenDebug,
   playSfx, stopSfx, stopAllSfx,
   startEngine, stopEngine, setEngineState, startMusic, stopMusic, setMusicIntensity, setMusicSeed,
   musicStinger, setAmbience, stopAmbience, thunder, setSkid, playPassBy, setSirenSpatial, audioTick, duck, getAudioContext,
-} from "./js/audio/index.js?v=200";
+} from "./js/audio/index.js?v=201";
 import { getSettings, onSettingsChange, actionForKey } from "./js/settings.js";
 import * as ui from "./js/ui/index.js";
-import { unlock as unlockAchievement, achievementCount } from "./js/achievements.js?v=200";
-import { createGfx } from "./js/gfx/renderer.js?v=200";
-import { createAtmosphere, rollConditions } from "./js/gfx/atmosphere.js?v=200";
-import { createParticles } from "./js/gfx/particles.js?v=200";
-import { createCrowd } from "./js/gfx/crowd.js?v=200";
-import { makeHelicopter as makeHelicopterModel } from "./js/gfx/helicopter.js?v=200";
-import { getTextures } from "./js/gfx/textures.js?v=200";
-import { pbr, updateDecals, animateCityLights } from "./js/gfx/materials.js?v=200";
+import { unlock as unlockAchievement, achievementCount } from "./js/achievements.js?v=201";
+import { createGfx } from "./js/gfx/renderer.js?v=201";
+import { createAtmosphere, rollConditions } from "./js/gfx/atmosphere.js?v=201";
+import { createParticles } from "./js/gfx/particles.js?v=201";
+import { createCrowd } from "./js/gfx/crowd.js?v=201";
+import { makeHelicopter as makeHelicopterModel } from "./js/gfx/helicopter.js?v=201";
+import { getTextures } from "./js/gfx/textures.js?v=201";
+import { pbr, updateDecals, animateCityLights } from "./js/gfx/materials.js?v=201";
 
 /** How far ahead NPCs scan for closed lanes; actual merge trigger is jittered per car. */
 const MERGE_LOOKAHEAD = 28;
@@ -887,7 +887,16 @@ const activeCoins = [];
 const activeCross = [];
 const activeObstacles = [];
 
-await preloadVehicles();
+for (;;) {
+  try {
+    await preloadVehicles((done, total) => window.__boot?.progress(done, total));
+    break;
+  } catch (err) {
+    console.warn("Car models failed to load", err);
+    if (!window.__boot) throw err;
+    await new Promise((retry) => window.__boot.fail(retry));
+  }
+}
 
 /** @type {THREE.Group} */
 let player = createVehicle(save.selectedCar, { tint: false });
@@ -5763,3 +5772,6 @@ window.__endlessChase = {
     };
   },
 };
+
+// Everything is wired up: drop the loading screen.
+window.__boot?.done();

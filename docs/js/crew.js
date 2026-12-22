@@ -7,7 +7,7 @@
  * crewSeatWorld(parkX, parkZ, index).
  */
 import * as THREE from "three";
-import { pbr } from "./gfx/materials.js?v=200";
+import { pbr } from "./gfx/materials.js?v=201";
 
 const SKIN = [0xc68a62, 0x8d5a3b, 0xe0b090, 0x5a3a28];
 

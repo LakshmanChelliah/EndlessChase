@@ -14,7 +14,7 @@ The runnable, testable product is the **static WebGL/JS client in `docs/`** (pla
 
 ### Non-obvious notes
 - The tests use Playwright's Chromium (`npx playwright install chromium`). If that download is blocked, set `CHROME_PATH` to any Chrome/Chromium binary. Tests force a low-quality settings profile because headless WebGL is CPU-rendered.
-- three.js and fonts are vendored into `docs/vendor/` (`npm run vendor` regenerates them from node_modules). Bump the `?v=` query on every changed module import (all are currently `?v=200`); `settings.js` is always imported without a query so there is exactly one settings store.
+- three.js and fonts are vendored into `docs/vendor/` (`npm run vendor` regenerates them from node_modules). Bump the `?v=` query on every changed module import (all are currently `?v=201`); `settings.js` is always imported without a query so there is exactly one settings store.
 - Player settings: `EndlessChase.Settings.v1`; achievements: `EndlessChase.Achievements.v1`.
 - `package-lock.json` is git-ignored, so `npm install` (not `npm ci`) is the correct install command.
 - The game exposes a debug handle on `window.__endlessChase` and persists progress to `localStorage` under `EndlessChase.Save.v1`.

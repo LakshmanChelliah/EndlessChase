@@ -9,7 +9,7 @@
  *   atmo.conditions / atmo.lightsOn / atmo.wetness
  */
 import * as THREE from "three";
-import { setLightsOn, setWetness, setSnow, updateDecals } from "./materials.js?v=200";
+import { setLightsOn, setWetness, setSnow, updateDecals } from "./materials.js?v=201";
 
 export const TIMES = ["dawn", "day", "golden", "dusk", "night"];
 export const WEATHERS = ["clear", "overcast", "rain", "storm", "fog", "snow"];

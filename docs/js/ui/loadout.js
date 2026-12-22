@@ -3,7 +3,7 @@
  * START. Emits "loadoutStart" { carId, daily } and closes itself; "loadoutBack" on back/Esc;
  * "loadoutDaily" { daily } when the Daily Run toggle flips (call setLoadoutConditions to update).
  */
-import { BUYABLE_CARS, previewUrl } from "../cars.js?v=200";
+import { BUYABLE_CARS, previewUrl } from "../cars.js?v=201";
 import { $, esc } from "./dom.js";
 import { ICONS, weatherIcon } from "./icons.js";
 import { emit } from "./actions.js";

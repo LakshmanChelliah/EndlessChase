@@ -4,8 +4,8 @@
  * Critical: resetTrafficRoleFlags() on every return/reuse so chase, gas-threat,
  * curb-parked, and cross roles never leak into the next life (frozen / no collide).
  */
-import { pickCivilianCarId } from "./cars.js?v=200";
-import { createVehicle, ensureBlinkers, ensureBrakeLights } from "./vehicle.js?v=200";
+import { pickCivilianCarId } from "./cars.js?v=201";
+import { createVehicle, ensureBlinkers, ensureBrakeLights } from "./vehicle.js?v=201";
 
 /** @type {Record<string, import("three").Object3D[]>} */
 const civFree = Object.create(null);
